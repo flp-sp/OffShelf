@@ -251,7 +251,8 @@ podem ser removidos da instalação real depois da conferência.
 - [x] Etapa 1 — descoberta + leitura
 - [x] Etapa 2 — escrita
 - [x] Etapa 3 — artes
-- [ ] Etapa 4 — UI
+- [ ] Etapa 4 — UI *(implementada e validada automaticamente: `npm run check`, `cargo test`,
+  `cargo build` e boot do app; falta a validação manual do fluxo completo e o commit do autor)*
 - [ ] Etapa 5 — atalho no desktop
 - [ ] Etapa 6 — release Linux
 - [ ] Etapa 7 — Windows

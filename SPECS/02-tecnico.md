@@ -424,12 +424,42 @@ indisponível **não** é erro fatal: vira `AssetStatus::Unavailable`, porque a 
 
 ## Superfície Tauri (`#[tauri::command]`)
 
+Os comandos são a **única** ponte entre a UI e o sistema: o frontend não lê disco, rede nem
+variáveis de ambiente. Todos rodam I/O e rede em `spawn_blocking`, para não travar a thread da UI,
+e devolvem `Result<_, String>` com a mensagem em português já pronta (`Display` de `Error`); o
+stack trace nunca chega à tela.
+
 | Comando | Entrada | Saída |
 |---|---|---|
-| `detect_steam` | — | caminho, tipo de instalação, persona do usuário ativo, Steam rodando? |
-| `search_games` | `query` | lista `{ appid, name, tiny_image }` |
-| `game_details` | `appid` | metadados + URLs das artes disponíveis |
-| `preview_assets` | `appid` | caminhos locais em cache + dimensões |
-| `add_shortcut` | `{ appid?, name, exe, start_dir, launch_options, assets, create_desktop_shortcut }` | `{ appid_calculado, artes_gravadas, avisos }` |
+| `detect_steam` | — | `{ found, path, kind, persona, accountName, steamRunning, error }` |
+| `search_games` | `query` | `{ appid, name, tinyImage }[]` |
+| `game_details` | `appid` | `{ appid, name, kind, description, developers[], publishers[], genres[], releaseDate, headerImage, capsuleImage, assets[{ kind, label, url }] }` |
+| `preview_assets` | `appid` (AppID da loja) | `{ kind, label, url, path, width, height, available, reason }[]` |
+| `add_shortcut` | `{ storeAppid?, name, exe, startDir?, launchOptions?, assets[], overwriteAssets, createDesktopShortcut }` | `{ action, appid, appidU32, shortcutsPath, backupPath, steamRunning, storeAppid, storeName, assets[{ kind, label, fileName, status, bytes, reason }], warnings[] }` |
 
-O frontend **não** acessa disco, rede ou variáveis de ambiente. Tudo passa por esses comandos.
+Detalhes do contrato:
+
+- `preview_assets` baixa as quatro artes para `app_cache_dir()/preview/<store_appid>/`, nomeadas
+  pelo AppID **da loja**, e devolve o caminho local + dimensões. O preview é descartável: a pasta é
+  limpa a cada chamada para nunca mostrar arte antiga. A UI renderiza via protocolo `asset`
+  (`convertFileSrc`), com escopo `$APPCACHE/**` e feature `protocol-asset` no crate `tauri`.
+- `add_shortcut` grava o atalho (`library::add_or_update`) e só então baixa as artes selecionadas
+  para `config/grid/`, agora nomeadas pelo AppID **gerado do atalho** (`entry.appid_u32()`). O
+  `store_appid` é usado apenas para resolver a CDN e os metadados; `storeName` é o nome da loja.
+- `status` de cada arte é `saved`, `skipped` (já existia e `overwriteAssets=false`) ou
+  `unavailable`. Falha de arte entra em `warnings` e **não** aborta o atalho.
+- `createDesktopShortcut` é aceito, mas o atalho no desktop é da Etapa 5: quando `true`, apenas
+  emite aviso; a entrada na biblioteca é criada normalmente.
+- `steamRunning`/`warnings` carregam o aviso de "reinicie o Steam"; a gravação não é bloqueada.
+
+### Fluxo da UI (`src/App.svelte`)
+
+1. **Busca**: nome via `search_games` ou AppID digitado direto (`game_details`).
+2. **Preview**: `game_details` + `preview_assets`; checkboxes das quatro artes; formulário de nome,
+   executável, `StartDir` e opções de lançamento pré-preenchido.
+3. **Enviar**: `add_shortcut` com `overwriteAssets=false`.
+4. **Confirmação de sobrescrita**: se alguma arte voltar `skipped`, a UI mostra confirmação inline e
+   **só então** repete `add_shortcut` com `overwriteAssets=true` (ou mantém as atuais).
+5. **Manual**: "não achei meu jogo" envia `storeAppid=null` e `assets=[]` → atalho sem artes.
+6. **Resultado**: ação (`created`/`updated`), AppIDs, caminho do backup, status por arte e
+   "reinicie o Steam" quando aplicável.

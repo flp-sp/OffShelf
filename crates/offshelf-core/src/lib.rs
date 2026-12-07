@@ -1,14 +1,15 @@
 //! Núcleo do OffShelf.
 //!
-//! A Etapa 0 é estritamente **somente leitura**: nada aqui grava em arquivos do Steam.
-//! Toda funcionalidade de escrita entra na Etapa 2, depois que o formato real do
-//! `shortcuts.vdf` e o cálculo do appid forem validados contra um atalho criado à mão.
+//! Leitura (`paths`, `vdf`, `shortcut`, `grid`) e escrita (`library`) do `shortcuts.vdf`.
+//! Toda escrita passa por [`library::add_or_update`], que faz backup, grava de forma atômica e
+//! valida o resultado antes de devolver sucesso.
 
 #![warn(clippy::all)]
 
 pub mod appid;
 pub mod error;
 pub mod grid;
+pub mod library;
 pub mod paths;
 pub mod shortcut;
 pub mod vdf;

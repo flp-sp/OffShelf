@@ -1,8 +1,7 @@
 //! `offshelf` — ferramenta de linha de comando.
 //!
-//! Nesta etapa existe apenas o subcomando `dump`, totalmente somente-leitura. O objetivo é
-//! inspecionar uma instalação real do Steam e **provar ou derrubar** as hipóteses marcadas como
-//! `[VALIDAR]` em `SPECS/02-tecnico.md` antes de escrever qualquer código de gravação.
+//! `dump` inspeciona uma instalação real do Steam sem gravar nada; `add-shortcut` cria ou
+//! atualiza uma entrada em `shortcuts.vdf` (a mesma função usada pela UI na Etapa 4).
 
 use std::{fs, path::PathBuf, process::ExitCode};
 
@@ -10,16 +9,14 @@ use clap::{Parser, Subcommand};
 use offshelf_core::{
     Value, appid,
     grid::{self, GridEntry},
+    library,
     paths::{self, SteamInstall, SteamUser},
+    shortcut::Shortcut,
     vdf,
 };
 
 #[derive(Debug, Parser)]
-#[command(
-    name = "offshelf",
-    version,
-    about = "Ferramentas do OffShelf (somente leitura)"
-)]
+#[command(name = "offshelf", version, about = "Ferramentas do OffShelf")]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -37,6 +34,29 @@ enum Command {
         #[arg(long)]
         all_fields: bool,
     },
+
+    /// Adiciona (ou atualiza) um jogo não-Steam na biblioteca do Steam.
+    AddShortcut {
+        /// Nome que aparece na biblioteca do Steam.
+        #[arg(long)]
+        name: String,
+
+        /// Caminho do executável; aceita com ou sem aspas.
+        #[arg(long)]
+        exe: String,
+
+        /// Diretório de trabalho ao lançar (opcional).
+        #[arg(long)]
+        start_dir: Option<String>,
+
+        /// Argumentos de linha de comando do jogo (opcional).
+        #[arg(long)]
+        launch_options: Option<String>,
+
+        /// Usa este diretório do Steam em vez de detectar automaticamente.
+        #[arg(long)]
+        steam: Option<PathBuf>,
+    },
 }
 
 fn main() -> ExitCode {
@@ -53,7 +73,80 @@ fn main() -> ExitCode {
 fn run(cli: Cli) -> offshelf_core::Result<()> {
     match cli.command {
         Command::Dump { steam, all_fields } => dump(steam, all_fields),
+        Command::AddShortcut {
+            name,
+            exe,
+            start_dir,
+            launch_options,
+            steam,
+        } => add_shortcut(name, exe, start_dir, launch_options, steam),
     }
+}
+
+fn add_shortcut(
+    name: String,
+    exe: String,
+    start_dir: Option<String>,
+    launch_options: Option<String>,
+    steam: Option<PathBuf>,
+) -> offshelf_core::Result<()> {
+    if name.trim().is_empty() {
+        return Err(offshelf_core::Error::InvalidShortcut {
+            message: "o nome não pode ser vazio".into(),
+        });
+    }
+    if appid::strip_quotes(&exe).trim().is_empty() {
+        return Err(offshelf_core::Error::InvalidShortcut {
+            message: "o caminho do executável não pode ser vazio".into(),
+        });
+    }
+
+    let install = match steam {
+        Some(root) => SteamInstall::from_root(root)?,
+        None => paths::detect()?,
+    };
+    let user = install.active_user()?;
+
+    let mut shortcut = Shortcut::new(name, &exe).with_generated_appid();
+    if let Some(start_dir) = start_dir {
+        shortcut.start_dir = appid::strip_quotes(&start_dir).to_owned();
+    }
+    if let Some(launch_options) = launch_options {
+        shortcut.launch_options = launch_options;
+    }
+
+    let outcome = library::add_or_update(&install, &user, shortcut)?;
+    let entry = &outcome.shortcut;
+    let path = install.shortcuts_path(&user);
+
+    section("atalho");
+    println!("ação       {}", outcome.action.as_str());
+    println!("nome       {}", entry.app_name);
+    println!("executável {}", entry.exe_path());
+    println!("appid      {}  (u32 {})", entry.appid, entry.appid_u32());
+    println!("arquivo    {}", path.display());
+    match &outcome.backup {
+        Some(backup) => println!("backup     {}", backup.display()),
+        None => println!("backup     (não havia shortcuts.vdf; nenhum backup necessário)"),
+    }
+
+    section("artes");
+    let grid_dir = install.grid_dir(&user);
+    println!("diretório  {}", grid_dir.display());
+    println!(
+        "nomes      {0}.jpg  {0}p.jpg  {0}_hero.jpg  {0}_logo.jpg",
+        entry.appid_u32()
+    );
+
+    if outcome.steam_running {
+        println!();
+        println!(
+            "atenção: o Steam parece estar aberto. A gravação foi feita, mas reinicie o cliente \
+             para que o atalho apareça na biblioteca."
+        );
+    }
+
+    Ok(())
 }
 
 fn dump(steam: Option<PathBuf>, all_fields: bool) -> offshelf_core::Result<()> {

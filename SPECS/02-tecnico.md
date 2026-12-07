@@ -163,6 +163,15 @@ Motivos:
 **Validação obrigatória na Etapa 2** (não assumir): gravar um atalho com appid nosso, reiniciar o
 Steam e verificar que o valor gravado é mantido e que a arte é encontrada pelo nome do arquivo.
 
+**Resultado real (2026-12-07):** com o Steam **fechado**, o `add-shortcut` gravou o atalho; ao abrir
+o cliente ele apareceu na biblioteca, e após um ciclo completo de abrir e fechar o Steam o arquivo
+continuou com o mesmo tamanho/mtime e o **appid permaneceu igual** ao gravado. Os testes com um
+executável `.sh` e `StartDir` preenchido persistiram. Um primeiro teste com `/usr/bin/true` e
+`StartDir` vazio **foi descartado pelo Steam no encerramento** — a causa exata não foi isolada
+(pode ser o executável sem extensão ou o `StartDir` vazio). Por segurança, atalhos novos passam a
+preencher `StartDir` com a pasta do executável, como a UI do Steam faz. O arquivo real foi
+restaurado ao estado anterior depois do teste; nenhum atalho de teste ficou na biblioteca.
+
 ### Modelo `Shortcut`
 
 `shortcut.rs` dá tipo aos 18 campos observados, na mesma ordem em que o Steam grava, e preserva
@@ -208,19 +217,60 @@ pub fn to_bytes(value: &Value) -> Vec<u8>;         // inverso de parse; round-tr
 
 ### Escrita segura (obrigatória)
 
-1. Ler arquivo atual (0 bytes/vazio é válido).
-2. Copiar para `shortcuts.vdf.bak-YYYYMMDD-HHMMSS` ao lado do original.
+Implementada em `library::add_or_update()`:
+
+1. Ler o arquivo atual; ausente e 0 bytes são casos válidos (lista vazia de atalhos).
+2. Copiar para `shortcuts.vdf.bak-YYYYMMDD-HHMMSS` (UTC) ao lado do original. Se o nome já existir,
+   acrescentar `-1`, `-2`, … para nunca sobrescrever um backup anterior.
 3. Serializar VDF binário com a entrada nova/atualizada.
 4. Gravar em `shortcuts.vdf.tmp` no **mesmo diretório** e `rename()` sobre o original (atômico no
-   mesmo filesystem).
-5. Reabrir o arquivo gravado e validar que parseia e contém a entrada esperada; se falhar, restaurar
-   o backup e retornar erro.
+   mesmo filesystem). No Unix, as permissões do arquivo original são copiadas para o `.tmp` antes
+   do `rename` (o `shortcuts.vdf` real vem com modo de execução).
+5. Reabrir o arquivo gravado, reparsear e conferir que a entrada esperada existe com o `appid` e o
+   `Exe` normalizado esperados. Se falhar, restaurar os bytes originais (ou remover o arquivo, se
+   ele não existia antes) e devolver `Error::ValidationRolledBack`; se a própria restauração
+   falhar, `Error::ValidationRestoreFailed` com o caminho do backup para recuperação manual.
 
 ### Idempotência
 
-Chave de deduplicação: caminho normalizado do `Exe` (absoluto, sem symlinks, case-insensitive no
-Windows). Atalho já existente com o mesmo `Exe` → atualizar `AppName`, `LaunchOptions` e `icon`
-na entrada existente, mantendo `appid` (portanto mantendo as artes já baixadas).
+Chave de deduplicação (`library::exe_key`): caminho do `Exe` sem aspas, absoluto, com symlinks
+resolvidos quando o arquivo existe, separadores normalizados para `/`, sem `/` final e
+case-insensitive no Windows.
+
+Atalho já existente com o mesmo `Exe` → `Action::Updated`, mantendo o `appid` original (portanto as
+artes já baixadas) e os campos de configuração. A entrada nova só recebe `appid` gerado
+(`crc32(exe_minusculo+nome) | 0x80000000`) quando é criada (`Action::Created`).
+
+Regras de merge ao atualizar:
+
+| Campo | Regra |
+|---|---|
+| `AppName`, `LaunchOptions` | sempre atualizados |
+| `StartDir`, `icon`, `FlatpakAppID`, `sortas` | atualizados só quando vêm não vazios |
+| `appid`, `IsHidden`, `AllowOverlay`, `tags`, demais flags | preservados |
+| chaves desconhecidas (`extra`) | preservadas e acrescentadas, nunca descartadas |
+
+Ao **criar** uma entrada sem `StartDir`, ele é preenchido com a pasta do executável e separador
+final (ex.: `/jogos/sub/Jogo.exe` → `/jogos/sub/`), como a UI do Steam faz. Isso só vale na
+criação: numa atualização, `StartDir` vazio no pedido preserva o valor existente.
+
+### Aviso de Steam aberto
+
+`library::steam_running()` varre `/proc` em Linux procurando `comm` igual a `steam`,
+`steamwebhelper` ou `steam.sh`. Serve **apenas para avisar** que é preciso reiniciar o cliente;
+a gravação acontece do mesmo jeito. Em outros sistemas a função devolve `false` até existir
+detecção específica (Windows, Etapa 7).
+
+### CLI `add-shortcut`
+
+```
+offshelf add-shortcut --name <nome> --exe <caminho> [--start-dir <dir>] \
+                      [--launch-options <args>] [--steam <raiz>]
+```
+
+Cria ou atualiza o atalho do usuário ativo e imprime ação, appid (com e sem sinal), caminho do
+arquivo, backup e os nomes de arte esperados em `config/grid/`. `--steam` aponta para uma raiz
+alternativa, usado para testar contra uma cópia sem tocar na instalação real.
 
 ## Artes em `config/grid/`
 

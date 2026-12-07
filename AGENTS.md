@@ -47,6 +47,10 @@ App desktop **Tauri v2** com core em **Rust** e UI em **Svelte 5 + Vite + TypeSc
 - Artes existentes na CDN (testado): `header.jpg`, `library_600x900.jpg`, `library_600x900_2x.jpg`,
   `library_hero.jpg`, `logo.png`, `capsule_616x353.jpg`. `library_hero_2x.jpg` **não** existe.
 - Toolchain presente: `cargo 1.99.1`, `node v22.23.1`, `webkit2gtk-4.1` 2.54.3.
+- Escrita real validada em 2026-12-07: atalho gravado com o Steam fechado aparece na biblioteca e
+  mantém o appid após abrir/fechar o cliente. Testes com `.sh` e `StartDir` preenchido persistiram;
+  um teste com `/usr/bin/true` e `StartDir` vazio foi descartado pelo Steam (causa não isolada),
+  por isso atalhos novos preenchem `StartDir` com a pasta do executável.
 
 ## Regras de trabalho
 - **Não assumir nada.** Item marcado `[VALIDAR]` em `SPECS/02-tecnico.md` é hipótese: precisa ser provado
@@ -67,7 +71,8 @@ SPECS/                  # 00-stack, 01-escopo, 02-tecnico, 03-plano
 ```
 
 ## Estado atual
-Etapa 1 **concluída**, aguardando o commit do autor. Existe:
+Etapas 0, 1 e 2 **concluídas**; a Etapa 2 está validada no Steam real e aguardando o commit do
+autor. Existe:
 
 - workspace Rust com `crates/offshelf-core` + `crates/offshelf-cli` (`cargo test` e
   `cargo clippy --all-targets -- -D warnings` verdes);
@@ -75,13 +80,18 @@ Etapa 1 **concluída**, aguardando o commit do autor. Existe:
 - parsers de VDF texto e binário **e** serializador binário com round-trip byte a byte comprovado
   contra a fixture real;
 - modelo `Shortcut` tipado (18 campos + `extra` para chaves desconhecidas);
-- `offshelf dump`: lista atalhos, tipos, candidatos de appid e `config/grid/`. Somente leitura;
+- `library::add_or_update`: backup UTC, `.tmp` + `rename`, reparse de validação, rollback
+  automático, dedupe por `exe_key`, merge que preserva `appid`/configuração/campos desconhecidos,
+  `StartDir` padrão na criação e detecção de Steam aberto apenas para aviso;
+- `offshelf dump` (somente leitura) e `offshelf add-shortcut` (primeira escrita real, com
+  `--steam` para testar contra uma cópia);
 - fixtures reais anonimizadas em `crates/offshelf-core/tests/fixtures/`.
 
-Todas as hipóteses da Etapa 0 foram resolvidas: appid passa a ser **gerado** pelo OffShelf
+Todas as hipóteses da Etapa 0 foram resolvidas: appid é **gerado** pelo OffShelf
 (`crc32(exe_minusculo+nome) | 0x80000000`) e os nomes de arte em `grid/` estão confirmados
 (`<appid>.jpg`, `<appid>p.jpg`, `<appid>_hero.jpg`, `<appid>_logo.jpg`).
-Próxima etapa: Etapa 2 — `library::add_or_update` com backup, escrita atômica e dedupe por `Exe`.
+Falta validar no Steam real: o atalho aparecer após reiniciar e o appid gravado ser preservado.
+Próxima etapa: Etapa 3 — download das artes para `config/grid/`.
 `src-tauri` e o frontend Svelte só entram na Etapa 4.
 
 ## Specs

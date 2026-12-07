@@ -26,6 +26,26 @@ pub enum Error {
         source: std::io::Error,
     },
 
+    #[error("falha ao gravar {path}: {source}")]
+    Write {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+
+    #[error("gravação em {path} não passou na validação ({reason}); o backup foi restaurado")]
+    ValidationRolledBack { path: PathBuf, reason: String },
+
+    #[error(
+        "gravação em {path} não passou na validação ({reason}) e o backup {backup} não pôde ser restaurado: {restore}; restaure manualmente o arquivo antes de abrir o Steam"
+    )]
+    ValidationRestoreFailed {
+        path: PathBuf,
+        backup: PathBuf,
+        reason: String,
+        restore: String,
+    },
+
     #[error("VDF inválido: {message}")]
     Vdf { message: String },
 

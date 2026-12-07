@@ -84,20 +84,31 @@ tipos, SteamID32 em `userdata/`, aspas em `Exe`, e que o Steam não recalcula o 
 
 **Trabalho**
 - `appid` gerado pelo OffShelf: `crc32(exe_minusculo + nome) | 0x80000000` (decisão em
-  `02-tecnico.md`), gravado como int32 e usado na forma não assinada nos nomes de `grid/`.
-- `library::add_or_update()`: backup com timestamp, escrita em `.tmp` + `rename`, reparse de
-  validação, restauração automática em falha.
-- Deduplicação por caminho de `Exe`; atualização preserva `appid`.
-- Aviso de Steam em execução (detecção de processo) — não bloqueia.
-- Comando CLI `add-shortcut` para testar sem UI.
+  `02-tecnico.md`), gravado como int32 e usado na forma não assinada nos nomes de `grid/`. ✅
+- `library::add_or_update()`: backup com timestamp UTC, escrita em `.tmp` + `rename`, reparse de
+  validação, restauração automática em falha. ✅
+- Deduplicação por `exe_key` (caminho normalizado, symlinks resolvidos); atualização preserva
+  `appid`, configuração e campos desconhecidos. ✅
+- Aviso de Steam em execução (`/proc`) — não bloqueia. ✅
+- Comando CLI `add-shortcut` para testar sem UI, com `--steam` para raiz alternativa. ✅
+- Testes automatizados: criação, dedupe, appid preservado, atalhos pré-existentes intactos,
+  backup, rollback (arquivo existente e inexistente), permissões, symlink, timestamp UTC,
+  normalização de `exe_key` e preservação de campos desconhecidos. ✅
 
 **Critério de aceite**
-- Atalho criado pelo CLI aparece na biblioteca do Steam após reiniciar o cliente.
-- **O Steam mantém o appid gravado por nós** (não recalcula) depois de reiniciar.
-- Adicionar duas vezes o mesmo executável mantém **uma** entrada.
-- Teste automatizado: corromper a gravação de propósito e verificar restauração do backup.
-- Round-trip do fixture real continua byte a byte depois de reescrever com o serializador. ✅ (já
-  coberto na Etapa 1; repetir com o arquivo regravado por `add_or_update`)
+- Atalho criado pelo CLI aparece na biblioteca do Steam após reiniciar o cliente. ✅ (validado no
+  Steam real em 2026-12-07)
+- **O Steam mantém o appid gravado por nós** (não recalcula) depois de reiniciar. ✅ (validado no
+  Steam real; o arquivo manteve o appid após abrir e fechar o cliente)
+- Adicionar duas vezes o mesmo executável mantém **uma** entrada. ✅ (teste automatizado; no Steam
+  real o atalho persistiu e o appid não mudou)
+- Teste automatizado: corromper a gravação de propósito e verificar restauração do backup. ✅
+- Round-trip do fixture real continua byte a byte depois de reescrever com o serializador. ✅
+  (`add_or_update` serializa a árvore; fixture original de 787 B continua coberto na Etapa 1)
+
+Nota empírica: um atalho de teste com `/usr/bin/true` e `StartDir` vazio foi descartado pelo Steam
+ao encerrar; os testes com `.sh` e `StartDir` preenchido persistiram. A causa não foi isolada, então
+atalhos novos preenchem `StartDir` com a pasta do executável por padrão.
 
 **Commit sugerido:** `feat(core): escrita atômica de atalhos não-Steam na biblioteca`
 
@@ -209,7 +220,7 @@ tipos, SteamID32 em `userdata/`, aspas em `Exe`, e que o Steam não recalcula o 
 
 - [x] Etapa 0 — bootstrap + validação empírica
 - [x] Etapa 1 — descoberta + leitura
-- [ ] Etapa 2 — escrita
+- [x] Etapa 2 — escrita
 - [ ] Etapa 3 — artes
 - [ ] Etapa 4 — UI
 - [ ] Etapa 5 — atalho no desktop

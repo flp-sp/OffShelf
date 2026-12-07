@@ -19,8 +19,8 @@ pub struct GridEntry {
 impl GridEntry {
     /// AppID embutido no nome do arquivo, quando o padrão do Steam é reconhecível.
     ///
-    /// Exemplos do que se espera encontrar e que a Etapa 0 vai confirmar:
-    /// `1234567p.png`, `1234567_hero.png`, `1234567_logo.png`, `1234567.png`.
+    /// Confirmado na Etapa 0 (D7): o Steam grava `<appid><sufixo>.<ext>`, com o appid na forma
+    /// não assinada — `<appid>.jpg`, `<appid>p.jpg`, `<appid>_hero.jpg`, `<appid>_logo.jpg`.
     pub fn appid_in_name(&self) -> Option<u32> {
         let digits: String = self.name.chars().take_while(char::is_ascii_digit).collect();
         if digits.is_empty() {

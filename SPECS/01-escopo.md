@@ -3,7 +3,7 @@
 ## Problema
 
 Adicionar um jogo não-Steam ao Steam hoje é manual: criar o atalho no cliente, depois buscar capa,
-hero, logo e ícone em sites de terceiros e salvar cada arquivo com o nome correto em `config/grid/`.
+hero e logo em sites de terceiros e salvar cada arquivo com o nome correto em `config/grid/`.
 É lento, repetitivo e fácil de errar (o nome do arquivo depende de um appid calculado).
 
 ## Objetivo
@@ -43,7 +43,7 @@ na **biblioteca do launcher** com as artes oficiais da CDN da Steam, no menor n�
 [ Lista de resultados com miniatura ]  →  seleciona um
         │
         ▼
-[ Preview: portrait | hero | logo | header | icon ]  →  checkboxes de arte
+[ Preview: capa larga | portrait | hero | logo ]  →  checkboxes de arte
         │
         ▼
 [ Nome exibido | Executável | Opções de lançamento ]  →  [ Adicionar à biblioteca ]
@@ -67,7 +67,7 @@ na **biblioteca do launcher** com as artes oficiais da CDN da Steam, no menor n�
 
 O v1 está pronto quando, em um Linux com Steam instalado, for possível:
 
-1. buscar um jogo por nome e adicioná-lo à biblioteca com as 5 artes em menos de 1 minuto;
+1. buscar um jogo por nome e adicioná-lo à biblioteca com as 4 artes em menos de 1 minuto;
 2. ver o jogo na biblioteca do Steam com capa, hero e logo corretos após reiniciar o cliente;
 3. repetir a operação para o mesmo executável sem gerar entrada duplicada;
 4. derrubar o processo durante a gravação e continuar com o `shortcuts.vdf` íntegro.

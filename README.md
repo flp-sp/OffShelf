@@ -1,6 +1,6 @@
 # OffShelf
 
-Adicione jogos que não estão na Steam à sua biblioteca do Steam — com capa, hero, logo e ícone
+Adicione jogos que não estão na Steam à sua biblioteca do Steam — com capa, hero e logo
 aplicados automaticamente, a partir do nome do jogo ou do AppID da Steam.
 
 > Status: **especificação concluída, implementação não iniciada** (Etapa 0 do plano).
@@ -19,7 +19,7 @@ com backup automático antes de tocar em qualquer arquivo.
 ## Como funciona
 
 1. **Busca** — o app consulta a Steam Store API por nome (ou usa o AppID informado).
-2. **Preview** — capa (portrait), hero, logo, header e ícone são baixados da CDN da Steam e
+2. **Preview** — capa larga, portrait, hero e logo são baixados da CDN da Steam e
    mostrados antes de qualquer gravação.
 3. **Gravação** — a entrada é inserida no `shortcuts.vdf` do usuário Steam ativo e as artes vão para
    `config/grid/`, com escrita atômica e verificação depois de gravar.
@@ -30,7 +30,7 @@ com backup automático antes de tocar em qualquer arquivo.
 
 - [ ] Busca por nome e por AppID
 - [ ] Preview e seleção das artes antes de aplicar
-- [ ] Entrada na biblioteca do Steam com capa, hero, logo, header e ícone
+- [ ] Entrada na biblioteca do Steam com capa larga, portrait, hero e logo
 - [ ] Backup, escrita atômica e restauração automática em caso de falha
 - [ ] Atualiza a entrada existente em vez de duplicar (dedupe pelo executável)
 - [ ] Fluxo para jogo sem correspondência na Steam (atalho sem artes)

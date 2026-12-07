@@ -18,13 +18,13 @@ nenhum cálculo de `crc32`, provavelmente porque o instalador escreveu o arquivo
 - Manter **byte a byte** o resto: tipos, ordem dos campos, aspas em `Exe`, conteúdo de `tags`.
   Preservar o formato é o motivo da fixture existir.
 
-## Arquivos esperados
+## Arquivos
 
-| Arquivo | Para que serve |
-|---|---|
-| `shortcuts-*.vdf` | validar parser binário e a fórmula do `appid` |
-| `loginusers-*.vdf` | validar seleção de usuário ativo |
-| `grid-*.json` | nomes e dimensões observados em `config/grid/` (a spec 02 é a fonte da verdade) |
+| Arquivo | Origem | Para que serve |
+|---|---|---|
+| `shortcuts-2026-12-07.vdf` | `shortcuts.vdf` real (873 B) com 2 atalhos: um criado por instalador de terceiro e um criado pela UI do Steam, ambos com caminhos trocados | validar parser binário, tipos dos campos, aspas em `Exe` e leitura do `appid` |
+| `loginusers-2026-12-07.vdf` | `config/loginusers.vdf` real, com SteamID64 e nomes trocados por valores fictícios | validar parser de VDF texto e a conversão SteamID64 → SteamID32 |
+| `grid-2026-12-07.json` | nomes e dimensões observados em `config/grid/` após arte custom aplicada pela UI do Steam | fixar o mapeamento `<appid><sufixo>.<ext>` (a spec 02 é a fonte da verdade) |
 
 Imagens pequenas usadas para testar dimensão/comportamento de nomes podem ficar aqui, desde que
 sejam triviais (por exemplo, 1×1 px) e não arte de jogo.

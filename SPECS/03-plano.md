@@ -33,9 +33,9 @@ gravação, e deixar o esqueleto do projeto compilando.
    - lê `loginusers.vdf` e resolve o usuário ativo (com a conversão SteamID64 → SteamID32);
    - lê `shortcuts.vdf` binário e imprime a árvore, tipos e candidatos de `crc32` para o `appid`;
    - lista `config/grid/` com dimensões, sufixo e atalho correspondente.
-4. **Ação do usuário (pendente):** no cliente Steam, adicionar um jogo não-Steam **pelo próprio
-   Steam** (não por instalador de terceiro), definir artes custom (portrait, hero, logo, ícone) e
-   fechar o Steam.
+4. **Ação do usuário (feita):** no cliente Steam, adicionar um jogo não-Steam **pelo próprio
+   Steam** (não por instalador de terceiro), definir artes custom (capa larga, portrait, hero, logo)
+   e fechar o Steam. ✅
 5. Rodar `offshelf dump` de novo e conferir os nomes reais em `grid/` e as dimensões (D7).
    A fórmula do `appid` deixou de ser um bloqueio: ver decisão em `02-tecnico.md`.
 6. Salvar `shortcuts.vdf` (anonimizado) como fixture em `crates/offshelf-core/tests/fixtures/`.
@@ -204,8 +204,8 @@ tipos, SteamID32 em `userdata/`, aspas em `Exe`, e que o Steam não recalcula o 
 
 ## Progresso
 
-- [ ] Etapa 0 — bootstrap + validação empírica (bootstrap e `offshelf dump` prontos; falta o atalho criado pelo Steam)
-- [ ] Etapa 1 — descoberta + leitura
+- [x] Etapa 0 — bootstrap + validação empírica
+- [ ] Etapa 1 — descoberta + leitura (pendente apenas o modelo `Shortcut` tipado)
 - [ ] Etapa 2 — escrita
 - [ ] Etapa 3 — artes
 - [ ] Etapa 4 — UI

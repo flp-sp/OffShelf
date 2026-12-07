@@ -1,0 +1,12 @@
+{
+  "observed_at": "2026-12-07",
+  "note": "Arte custom aplicada pela UI do Steam a um atalho nao-Steam (gta-vc.exe). O Steam nao redimensionou nem gerou variantes _2x. Nenhum _icon apareceu.",
+  "shortcut_appid_int32": -357265904,
+  "shortcut_appid_u32": 3937701392,
+  "files": [
+    { "name": "3937701392.jpg", "suffix": null, "ext": "jpg", "width": 1332, "height": 850, "bytes": 279167 },
+    { "name": "3937701392p.jpg", "suffix": "p", "ext": "jpg", "width": 1332, "height": 850, "bytes": 279167 },
+    { "name": "3937701392_hero.jpg", "suffix": "_hero", "ext": "jpg", "width": 1332, "height": 850, "bytes": 279167 },
+    { "name": "3937701392_logo.jpg", "suffix": "_logo", "ext": "jpg", "width": 1332, "height": 850, "bytes": 279167 }
+  ]
+}

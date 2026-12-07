@@ -51,7 +51,8 @@ Fatos obtidos rodando `offshelf dump` contra a instalação real desta máquina 
 | D4 | `Exe` é gravado **com aspas literais dentro da string** (`"\"/caminho/jogo.exe\""`), enquanto `StartDir` **não** tem aspas | **observado** nas duas entradas; implementação precisa tolerar os dois casos |
 | D5 | O `appid` **não** é reproduzível por hash do par `(exe, nome)`. Testado em 2 entradas, uma delas criada pelo próprio Steam (`gta-vc.exe`, `appid -357265904` / u32 `3937701392`): crc32, crc32c, fnv1a, xxh32, murmur3 e md5/sha1/sha256 truncados, em UTF-8 e UTF-16, com/sem aspas, com barra invertida, com NUL, nas duas ordens e em 6 separadores — **nada bate** | gerador do Steam é **desconhecido**; não é necessário |
 | D6 | O Steam **não recalcula** o `appid` de atalhos existentes: a entrada criada por instalador de terceiro (D5 anterior) persistiu com o appid que o instalador escolheu, e o Steam a indexou normalmente (`config/librarycache/3098460884.json`, com seção `customimage`) | **confirmado** — decisão de projeto abaixo |
-| D7 | Nomes e dimensões de arquivo em `config/grid/` continuam desconhecidos: a pasta está vazia nas duas amostras | **pendente**: exige arte custom aplicada pela UI do Steam |
+| D7 | Os nomes em `config/grid/` são `<appid><sufixo>.<ext>`, com o appid na forma **não assinada**: `<appid>.jpg` (capa larga), `<appid>p.jpg` (portrait), `<appid>_hero.jpg`, `<appid>_logo.jpg`. A extensão segue o arquivo enviado (`.jpg` nos placeholders) | **confirmado** |
+| D8 | O Steam **não valida dimensão nem converte** a arte enviada (aceitou 1332×850 em todos os slots) e não gerou variantes `_2x` | **confirmado**; `_2x` e `_icon` não apareceram |
 
 ### Consequência de D5 + D6
 
@@ -178,25 +179,33 @@ Chave de deduplicação: caminho normalizado do `Exe` (absoluto, sem symlinks, c
 Windows). Atalho já existente com o mesmo `Exe` → atualizar `AppName`, `LaunchOptions` e `icon`
 na entrada existente, mantendo `appid` (portanto mantendo as artes já baixadas).
 
-## Artes em `config/grid/` **[VALIDAR nomes e dimensões]**
+## Artes em `config/grid/`
 
-Hipótese de mapeamento entre arte da Steam e arquivo local:
+**Confirmado (D7)**, com arte custom aplicada pela UI do Steam:
 
-| Arte | Arquivo local (hipótese) | Dimensão alvo | Origem na CDN |
-|---|---|---|---|
-| Portrait / capa da biblioteca | `<appid>p.png` | 600×900 | `library_600x900.jpg` |
-| Portrait @2x | `<appid>p_2x.png` (?) | 1200×1800 | `library_600x900_2x.jpg` |
-| Hero (fundo) | `<appid>_hero.png` | 1920×620 | `library_hero.jpg` (3840×1240) |
-| Logo | `<appid>_logo.png` | conforme original | `logo.png` (RGBA) |
-| Header | `<appid>_header.png` (?) | 460×215 | `header.jpg` |
-| Ícone | `<appid>_icon.png` (?) | 256×256 | derivado |
+| Arte | Arquivo local | Origem na CDN |
+|---|---|---|
+| Capa larga (grid) | `<appid>.jpg` | `header.jpg` (460×215; os placeholders 1332×850 mantêm essa proporção) |
+| Portrait / capa da biblioteca (600×900) | `<appid>p.jpg` | `library_600x900.jpg` |
+| Hero (fundo) | `<appid>_hero.jpg` | `library_hero.jpg` |
+| Logo | `<appid>_logo.jpg` | `logo.png` (RGBA → precisa PNG) |
 
-Decisão pendente na Etapa 0: **recortar** hero para 1920×620 ou usar os 3840×1240 como estão.
-Converter sempre para PNG com fundo preservado para hero/logo (o logo precisa de alfa).
+Regras derivadas da observação:
+- `appid` no nome do arquivo é o **não assinado** (`3937701392`), o mesmo número do `appid` int32.
+- A extensão segue o arquivo enviado — o Steam não converte formato (D8). O OffShelf usa a
+  extensão da origem: `.jpg` para capa/portrait/hero, `.png` para logo (alfa).
+- O Steam não valida dimensão e não gera variantes: gravamos o arquivo **como vem da CDN**, sem
+  recorte nem reescala (hero em 3840×1240, portrait em 600×900, logo em RGBA). Se algum dia for
+  preciso reescalar, é decisão de produto, não requisito do Steam.
+- `<appid>p` é o **portrait**; o sufixo vem depois dos dígitos, sem separador. Os outros usam `_`.
 
-Nada desta tabela está confirmado: em 2026-12-07 a pasta `grid/` da instalação de referência estava
-vazia (D7). O `offshelf dump` já lista os arquivos com dimensão, sufixo e o atalho correspondente,
-então a validação é só rodar de novo depois de aplicar arte custom em um atalho criado pelo Steam.
+Fora do v1:
+- Ícone: a UI de arte custom do Steam oferece **quatro** slots (capa larga, portrait, hero, logo) e
+  nenhum arquivo `<appid>_icon.<ext>` apareceu em `grid/`. O campo `icon` do `shortcuts.vdf` é um
+  caminho livre para um arquivo de ícone do atalho, não um nome derivado do appid — então ícone não
+  entra no v1 (nem pelo `grid/`, nem pelo campo `icon`).
+- Variantes `_2x`: não são geradas pelo Steam e não foram observadas. O v1 grava só a versão base —
+  o Steam escala.
 
 ## Steam Store API
 

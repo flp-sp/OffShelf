@@ -4,8 +4,9 @@ Sistema destinado a adicionar jogos não steam e adicionando capas e banners de 
 ## Objetivo
 Facilitar adição de jogos não steam no cliente local do usuário, buscando automáticamente pelos dados do jogo (cover, banner, screenshots... tudo que der pra por no steam) por meio do game ID da steam ou pelo nome do jogo.
 
-O foco é a **entrada na biblioteca do launcher Steam** (capas, hero, logo, ícone). Atalho na Área de Trabalho é
-um extra opcional, não o produto.
+O foco é a **entrada na biblioteca do launcher Steam** (capa larga, portrait, hero e logo). Atalho na
+Área de Trabalho é um extra opcional, não o produto. Ícone fica fora do v1 enquanto não houver
+caminho de arquivo confirmado em `config/grid/`.
 
 ## Stack (decidida)
 App desktop **Tauri v2** com core em **Rust** e UI em **Svelte 5 + Vite + TypeScript**. Justificativa em `SPECS/00-stack.md`.
@@ -66,15 +67,18 @@ SPECS/                  # 00-stack, 01-escopo, 02-tecnico, 03-plano
 ```
 
 ## Estado atual
-Etapa 0 **em andamento** (`SPECS/03-plano.md`). Já existe:
+Etapa 0 **concluída** (`SPECS/03-plano.md`), aguardando o commit do autor. Existe:
 
 - workspace Rust com `crates/offshelf-core` + `crates/offshelf-cli` (`cargo test` e
   `cargo clippy --all-targets -- -D warnings` verdes);
 - `offshelf dump`: resolve o usuário ativo, lê `shortcuts.vdf` binário com tipos, testa os
-  candidatos de `crc32` do `appid` e lista `config/grid/`. Somente leitura.
+  candidatos de `crc32` do `appid` e lista `config/grid/`. Somente leitura;
+- fixtures reais anonimizadas em `crates/offshelf-core/tests/fixtures/`.
 
-Falta para fechar a etapa: o autor criar **no cliente Steam** um atalho não-Steam com artes custom,
-rodar `offshelf dump` e confirmar a fórmula do `appid` e os nomes em `grid/`.
+Todas as hipóteses da Etapa 0 foram resolvidas: appid passa a ser **gerado** pelo OffShelf
+(`crc32(exe_minusculo+nome) | 0x80000000`) e os nomes de arte em `grid/` estão confirmados
+(`<appid>.jpg`, `<appid>p.jpg`, `<appid>_hero.jpg`, `<appid>_logo.jpg`).
+Próxima etapa: `Shortcut` model (Etapa 1) e escrita atômica (Etapa 2).
 `src-tauri` e o frontend Svelte só entram na Etapa 4.
 
 ## Specs

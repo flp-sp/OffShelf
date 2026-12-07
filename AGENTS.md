@@ -76,8 +76,9 @@ SPECS/                  # 00-stack, 01-escopo, 02-tecnico, 03-plano
 
 ## Estado atual
 Etapas 0, 1 e 2 **concluídas e commitadas**. A Etapa 3 está **implementada e validada
-automaticamente** contra uma raiz Steam fake + CDN real; falta apenas a conferência visual no
-cliente e o commit do autor. Existe:
+automaticamente** contra uma raiz Steam fake + CDN real **e conferida visualmente** no cliente:
+um atalho de teste "Team Fortress 2" apareceu com o banner correto. Falta só o commit do autor.
+Existe:
 
 - workspace Rust com `crates/offshelf-core` + `crates/offshelf-cli` (`cargo test` com 74 testes,
   `cargo clippy --all-targets -- -D warnings` e `cargo fmt --check` verdes);
@@ -106,9 +107,12 @@ Todas as hipóteses da Etapa 0 foram resolvidas: appid é **gerado** pelo OffShe
 A CDN entrega a versão base do portrait em 300×450 (o `_2x` é 600×900) e o hero em 1920×620; o
 OffShelf grava a base sem reescalar, como decidido na spec.
 
-Pendente na Etapa 3: abrir o Steam e confirmar visualmente portrait, hero e logo do atalho criado
-com artes. Nenhum teste deixou atalho ou arte na instalação real. Próxima etapa depois disso:
-Etapa 4 — UI Tauri + Svelte (`src-tauri` e frontend só entram lá).
+A conferência visual da Etapa 3 foi feita em 2026-12-07: o atalho de teste "Team Fortress 2"
+(`appid` u32 `3393452850`) apareceu no cliente real com o banner correto. Os artefatos de teste
+(atalho, artes `<appid>*` e o script `~/tf2-teste.sh`) não fazem parte do produto e podem ser
+removidos da instalação real.
+
+Próxima etapa: Etapa 4 — UI Tauri + Svelte (`src-tauri` e frontend só entram lá).
 
 ## Specs
 - `SPECS/00-stack.md` — decisão de stack e justificativas

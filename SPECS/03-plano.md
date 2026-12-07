@@ -134,9 +134,8 @@ atalhos novos preenchem `StartDir` com a pasta do executável por padrão.
   overwrite, nomes/URLs e imagem inválida. ✅
 
 **Critério de aceite**
-- Um jogo adicionado pelo CLI aparece com portrait, hero e logo corretos no cliente. **Pendente de
-  conferência visual** (os quatro arquivos foram gravados com nome, extensão e formato corretos;
-  falta abrir o Steam e olhar).
+- Um jogo adicionado pelo CLI aparece com portrait, hero e logo corretos no cliente. ✅ (conferido
+  no cliente real em 2026-12-07: o atalho "Team Fortress 2" apareceu com o banner correto)
 - Jogo sem hero na CDN ainda é adicionado, com aviso. ✅ (teste com 404 simulado e execução com
   appid inexistente)
 - Nenhuma arte sobrescrita quando já existia e a permissão não foi dada. ✅ (teste automatizado e
@@ -152,7 +151,14 @@ atalhos novos preenchem `StartDir` com a pasta do executável por padrão.
 - nome sem correspondência na loja gravou o atalho sem artes e emitiu aviso;
 - resolução por nome exato (`Team Fortress 2` → 440) funcionou sem `--steam-appid`.
 
-Nenhum arquivo foi alterado na instalação real do Steam.
+**Validado no cliente real em 2026-12-07:** um atalho de teste ("Team Fortress 2", `appid` u32
+`3393452850`) foi gravado na instalação real com as quatro artes e o Steam o exibiu com o banner
+correto. As artes usaram os nomes `<appid>.jpg`, `<appid>p.jpg`, `<appid>_hero.jpg` e
+`<appid>_logo.png`. Os artefatos de teste (atalho, artes e script) não fazem parte do produto e
+podem ser removidos da instalação real depois da conferência.
+
+> Nota histórica: até a Etapa 2, "nenhum teste deixou atalho ou arte na instalação real" descrevia
+> o estado; a validação visual da Etapa 3 exigiu gravar um atalho de teste no cliente real.
 
 **Commit sugerido:** `feat(core): download e gravação das artes da biblioteca`
 
@@ -244,7 +250,7 @@ Nenhum arquivo foi alterado na instalação real do Steam.
 - [x] Etapa 0 — bootstrap + validação empírica
 - [x] Etapa 1 — descoberta + leitura
 - [x] Etapa 2 — escrita
-- [ ] Etapa 3 — artes
+- [x] Etapa 3 — artes
 - [ ] Etapa 4 — UI
 - [ ] Etapa 5 — atalho no desktop
 - [ ] Etapa 6 — release Linux

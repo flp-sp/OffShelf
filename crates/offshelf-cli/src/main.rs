@@ -3,15 +3,22 @@
 //! `dump` inspeciona uma instalação real do Steam sem gravar nada; `add-shortcut` cria ou
 //! atualiza uma entrada em `shortcuts.vdf` (a mesma função usada pela UI na Etapa 4).
 
-use std::{fs, path::PathBuf, process::ExitCode};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::ExitCode,
+};
 
 use clap::{Parser, Subcommand};
 use offshelf_core::{
-    Value, appid,
+    Error, Value, appid,
+    assets::{self, AssetOutcome, AssetStatus},
     grid::{self, GridEntry},
+    http::UreqTransport,
     library,
     paths::{self, SteamInstall, SteamUser},
     shortcut::Shortcut,
+    steam_api::SteamApi,
     vdf,
 };
 
@@ -53,6 +60,20 @@ enum Command {
         #[arg(long)]
         launch_options: Option<String>,
 
+        /// AppID do jogo na loja Steam, usado como origem das artes (opcional).
+        ///
+        /// Sem ele, `--with-assets` tenta resolver pelo nome via `storesearch`.
+        #[arg(long)]
+        steam_appid: Option<u32>,
+
+        /// Baixa e grava as artes oficiais em `config/grid/`.
+        #[arg(long)]
+        with_assets: bool,
+
+        /// Substitui artes que já existem (por padrão elas são preservadas).
+        #[arg(long)]
+        overwrite_assets: bool,
+
         /// Usa este diretório do Steam em vez de detectar automaticamente.
         #[arg(long)]
         steam: Option<PathBuf>,
@@ -78,41 +99,58 @@ fn run(cli: Cli) -> offshelf_core::Result<()> {
             exe,
             start_dir,
             launch_options,
+            steam_appid,
+            with_assets,
+            overwrite_assets,
             steam,
-        } => add_shortcut(name, exe, start_dir, launch_options, steam),
+        } => add_shortcut(AddShortcutArgs {
+            name,
+            exe,
+            start_dir,
+            launch_options,
+            steam_appid,
+            with_assets,
+            overwrite_assets,
+            steam,
+        }),
     }
 }
 
-fn add_shortcut(
+struct AddShortcutArgs {
     name: String,
     exe: String,
     start_dir: Option<String>,
     launch_options: Option<String>,
+    steam_appid: Option<u32>,
+    with_assets: bool,
+    overwrite_assets: bool,
     steam: Option<PathBuf>,
-) -> offshelf_core::Result<()> {
-    if name.trim().is_empty() {
-        return Err(offshelf_core::Error::InvalidShortcut {
+}
+
+fn add_shortcut(args: AddShortcutArgs) -> offshelf_core::Result<()> {
+    if args.name.trim().is_empty() {
+        return Err(Error::InvalidShortcut {
             message: "o nome não pode ser vazio".into(),
         });
     }
-    if appid::strip_quotes(&exe).trim().is_empty() {
-        return Err(offshelf_core::Error::InvalidShortcut {
+    if appid::strip_quotes(&args.exe).trim().is_empty() {
+        return Err(Error::InvalidShortcut {
             message: "o caminho do executável não pode ser vazio".into(),
         });
     }
 
-    let install = match steam {
+    let install = match args.steam {
         Some(root) => SteamInstall::from_root(root)?,
         None => paths::detect()?,
     };
     let user = install.active_user()?;
 
-    let mut shortcut = Shortcut::new(name, &exe).with_generated_appid();
-    if let Some(start_dir) = start_dir {
-        shortcut.start_dir = appid::strip_quotes(&start_dir).to_owned();
+    let mut shortcut = Shortcut::new(&args.name, &args.exe).with_generated_appid();
+    if let Some(start_dir) = &args.start_dir {
+        shortcut.start_dir = appid::strip_quotes(start_dir).to_owned();
     }
-    if let Some(launch_options) = launch_options {
-        shortcut.launch_options = launch_options;
+    if let Some(launch_options) = &args.launch_options {
+        shortcut.launch_options = launch_options.clone();
     }
 
     let outcome = library::add_or_update(&install, &user, shortcut)?;
@@ -130,13 +168,28 @@ fn add_shortcut(
         None => println!("backup     (não havia shortcuts.vdf; nenhum backup necessário)"),
     }
 
-    section("artes");
     let grid_dir = install.grid_dir(&user);
+    section("artes");
     println!("diretório  {}", grid_dir.display());
-    println!(
-        "nomes      {0}.jpg  {0}p.jpg  {0}_hero.jpg  {0}_logo.jpg",
-        entry.appid_u32()
-    );
+
+    if args.with_assets {
+        download_assets(
+            &grid_dir,
+            entry.appid_u32(),
+            &args.name,
+            args.steam_appid,
+            args.overwrite_assets,
+        );
+    } else {
+        println!(
+            "nomes      {0}.jpg  {0}p.jpg  {0}_hero.jpg  {0}_logo.png",
+            entry.appid_u32()
+        );
+        if args.steam_appid.is_some() || args.overwrite_assets {
+            println!();
+            println!("nota: --steam-appid e --overwrite-assets só têm efeito com --with-assets.");
+        }
+    }
 
     if outcome.steam_running {
         println!();
@@ -147,6 +200,130 @@ fn add_shortcut(
     }
 
     Ok(())
+}
+
+/// Baixa as artes do appid da loja e grava com o nome do appid do atalho.
+///
+/// Qualquer falha aqui é aviso: o atalho já foi criado e continua válido sem a arte.
+fn download_assets(
+    grid_dir: &Path,
+    target_appid: u32,
+    name: &str,
+    steam_appid: Option<u32>,
+    overwrite: bool,
+) {
+    let api = SteamApi::new();
+    let store_appid = match steam_appid {
+        Some(appid) => appid,
+        None => match resolve_store_appid(&api, name) {
+            Ok(appid) => appid,
+            Err(error) => {
+                println!("aviso      não foi possível identificar o jogo na loja Steam: {error}");
+                println!(
+                    "aviso      o atalho foi criado sem artes; use --steam-appid para informar o jogo."
+                );
+                return;
+            }
+        },
+    };
+
+    match api.app_details(store_appid) {
+        Ok(details) => {
+            println!("loja       {store_appid} — {}", details.name);
+            if !details.is_game() {
+                println!(
+                    "aviso      o AppID {store_appid} é do tipo \"{}\", não \"game\"; as artes \
+                     podem não existir.",
+                    details.kind
+                );
+            }
+        }
+        Err(error) => {
+            println!(
+                "aviso      não foi possível confirmar o AppID {store_appid} na loja: {error}"
+            );
+        }
+    }
+
+    let plans = assets::plans(store_appid, target_appid);
+    let transport = UreqTransport::new();
+    let outcomes = assets::apply(grid_dir, &plans, &transport, overwrite);
+    print_asset_outcomes(&outcomes);
+}
+
+/// Resolve o appid da loja pelo nome: nome exato (sem diferenciar caixa) ou resultado único.
+///
+/// Com mais de um candidato e sem correspondência exata, não adivinha: devolve as opções para o
+/// usuário usar `--steam-appid`.
+fn resolve_store_appid(api: &SteamApi, name: &str) -> offshelf_core::Result<u32> {
+    let query = name.trim();
+    let results = api.search(query)?;
+    if results.is_empty() {
+        return Err(Error::GameNotFound {
+            query: query.to_owned(),
+        });
+    }
+    let query_lower = query.to_lowercase();
+    if let Some(exact) = results
+        .iter()
+        .find(|result| result.name.to_lowercase() == query_lower)
+    {
+        return Ok(exact.id);
+    }
+    if results.len() == 1 {
+        return Ok(results[0].id);
+    }
+
+    let candidates = results
+        .iter()
+        .take(6)
+        .map(|result| format!("{} ({})", result.name, result.id))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Err(Error::AmbiguousGame {
+        query: query.to_owned(),
+        candidates,
+    })
+}
+
+fn print_asset_outcomes(outcomes: &[AssetOutcome]) {
+    let mut saved = 0usize;
+    let mut skipped = 0usize;
+    let mut unavailable = 0usize;
+
+    for outcome in outcomes {
+        match &outcome.status {
+            AssetStatus::Saved { bytes } => {
+                saved += 1;
+                println!(
+                    "    {:<12} {:<20} gravada ({bytes} B)",
+                    outcome.kind.label(),
+                    outcome.file_name
+                );
+            }
+            AssetStatus::SkippedExisting => {
+                skipped += 1;
+                println!(
+                    "    {:<12} {:<20} mantida (já existia; use --overwrite-assets para substituir)",
+                    outcome.kind.label(),
+                    outcome.file_name
+                );
+            }
+            AssetStatus::Unavailable { reason } => {
+                unavailable += 1;
+                println!(
+                    "    {:<12} {:<20} indisponível: {reason}",
+                    outcome.kind.label(),
+                    outcome.file_name
+                );
+            }
+        }
+    }
+
+    println!("resumo     {saved} gravada(s), {skipped} mantida(s), {unavailable} indisponível(is)");
+    if unavailable > 0 {
+        println!("aviso      uma ou mais artes não foram gravadas; o atalho continua válido.");
+    }
 }
 
 fn dump(steam: Option<PathBuf>, all_fields: bool) -> offshelf_core::Result<()> {

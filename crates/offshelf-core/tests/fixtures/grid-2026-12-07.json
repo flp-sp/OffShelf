@@ -1,6 +1,6 @@
 {
   "observed_at": "2026-12-07",
-  "note": "Arte custom aplicada pela UI do Steam a um atalho nao-Steam (gta-vc.exe). O Steam nao redimensionou nem gerou variantes _2x. Nenhum _icon apareceu.",
+  "note": "Arte custom aplicada pela UI do Steam a um atalho nao-Steam (gta-vc.exe). A mesma imagem 1332x850 foi usada nos quatro slots; por isso _logo ficou .jpg. O Steam nao redimensionou nem gerou variantes _2x. Nenhum _icon apareceu.",
   "shortcut_appid_int32": -357265904,
   "shortcut_appid_u32": 3937701392,
   "files": [

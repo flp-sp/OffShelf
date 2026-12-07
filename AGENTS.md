@@ -38,14 +38,18 @@ App desktop **Tauri v2** com core em **Rust** e UI em **Svelte 5 + Vite + TypeSc
   md5/sha1/sha256 truncados sobre `(exe, nome)` em várias formas, sem nenhum acerto, inclusive numa
   entrada criada pelo próprio Steam. Decisão: o OffShelf **gera** o appid
   (`crc32(exe_minusculo+nome) | 0x80000000`) e o Steam o preserva (confirmado com entrada de
-  terceiro). Validar a escrita na Etapa 2.
-- Nomes e dimensões em `config/grid/` **ainda não comprovados** (pasta vazia nas duas amostras).
-  Depende de arte custom aplicada pela UI do Steam — `offshelf dump` mostra a evidência.
+  terceiro). Escrita validada na Etapa 2.
+- Nomes em `config/grid/` **confirmados** com arte custom: `<appid>.jpg`, `<appid>p.jpg`,
+  `<appid>_hero.jpg` e `<appid>_logo.<ext>`; a extensão segue o arquivo enviado e o Steam não
+  converte nem reescala. O fixture usou a mesma imagem 1332×850 nos quatro slots, então ele prova
+  os nomes, não a proporção de cada slot.
 - `config/loginusers.vdf` traz `AutoLogin` e `timestamp` por conta.
 - CORS: `store.steampowered.com`, `steamcommunity.com/actions/SearchApps` e SteamGridDB **não** liberam
   `Access-Control-Allow-Origin`; a CDN de imagens da Steam libera `*`. Por isso todo HTTP é feito no Rust.
 - Artes existentes na CDN (testado): `header.jpg`, `library_600x900.jpg`, `library_600x900_2x.jpg`,
   `library_hero.jpg`, `logo.png`, `capsule_616x353.jpg`. `library_hero_2x.jpg` **não** existe.
+  Dimensões medidas: header 460×215; portrait base 300×450 (`_2x` 600×900); hero 1920×620; logo é
+  PNG RGBA com dimensões variáveis.
 - Toolchain presente: `cargo 1.99.1`, `node v22.23.1`, `webkit2gtk-4.1` 2.54.3.
 - Escrita real validada em 2026-12-07: atalho gravado com o Steam fechado aparece na biblioteca e
   mantém o appid após abrir/fechar o cliente. Testes com `.sh` e `StartDir` preenchido persistiram;
@@ -71,11 +75,12 @@ SPECS/                  # 00-stack, 01-escopo, 02-tecnico, 03-plano
 ```
 
 ## Estado atual
-Etapas 0, 1 e 2 **concluídas**; a Etapa 2 está validada no Steam real e aguardando o commit do
-autor. Existe:
+Etapas 0, 1 e 2 **concluídas e commitadas**. A Etapa 3 está **implementada e validada
+automaticamente** contra uma raiz Steam fake + CDN real; falta apenas a conferência visual no
+cliente e o commit do autor. Existe:
 
-- workspace Rust com `crates/offshelf-core` + `crates/offshelf-cli` (`cargo test` e
-  `cargo clippy --all-targets -- -D warnings` verdes);
+- workspace Rust com `crates/offshelf-core` + `crates/offshelf-cli` (`cargo test` com 74 testes,
+  `cargo clippy --all-targets -- -D warnings` e `cargo fmt --check` verdes);
 - detecção do Steam (nativo/Flatpak) e usuário ativo, com conversão SteamID64 → SteamID32;
 - parsers de VDF texto e binário **e** serializador binário com round-trip byte a byte comprovado
   contra a fixture real;
@@ -83,16 +88,27 @@ autor. Existe:
 - `library::add_or_update`: backup UTC, `.tmp` + `rename`, reparse de validação, rollback
   automático, dedupe por `exe_key`, merge que preserva `appid`/configuração/campos desconhecidos,
   `StartDir` padrão na criação e detecção de Steam aberto apenas para aviso;
-- `offshelf dump` (somente leitura) e `offshelf add-shortcut` (primeira escrita real, com
-  `--steam` para testar contra uma cópia);
+- `http`: transporte `ureq` + rustls com timeout (20s/10s), User-Agent, corpo limitado a 32 MiB e
+  status HTTP como resposta (404/429 não viram exceção);
+- `steam_api`: `storesearch` + `appdetails`, cache de sessão, retry de 429 (até 3 tentativas,
+  `Retry-After` ou backoff 1s/2s limitado a 8s);
+- `assets`: quatro artes por appid, validação de formato/decodificação, `.tmp` + `rename`,
+  preservação de arte existente sem `--overwrite-assets` e resultado independente por arte;
+- CLI `dump`, `add-shortcut` (com `--steam-appid`, `--with-assets` e `--overwrite-assets`) e
+  resolução de nome por `storesearch` sem adivinhar em caso de ambiguidade;
 - fixtures reais anonimizadas em `crates/offshelf-core/tests/fixtures/`.
 
 Todas as hipóteses da Etapa 0 foram resolvidas: appid é **gerado** pelo OffShelf
-(`crc32(exe_minusculo+nome) | 0x80000000`) e os nomes de arte em `grid/` estão confirmados
-(`<appid>.jpg`, `<appid>p.jpg`, `<appid>_hero.jpg`, `<appid>_logo.jpg`).
-Falta validar no Steam real: o atalho aparecer após reiniciar e o appid gravado ser preservado.
-Próxima etapa: Etapa 3 — download das artes para `config/grid/`.
-`src-tauri` e o frontend Svelte só entram na Etapa 4.
+(`crc32(exe_minusculo+nome) | 0x80000000`) e os nomes de arte em `grid/` são
+`<appid>.jpg`, `<appid>p.jpg`, `<appid>_hero.jpg` e `<appid>_logo.png` (o fixture tinha
+`_logo.jpg` porque o placeholder era JPEG).
+
+A CDN entrega a versão base do portrait em 300×450 (o `_2x` é 600×900) e o hero em 1920×620; o
+OffShelf grava a base sem reescalar, como decidido na spec.
+
+Pendente na Etapa 3: abrir o Steam e confirmar visualmente portrait, hero e logo do atalho criado
+com artes. Nenhum teste deixou atalho ou arte na instalação real. Próxima etapa depois disso:
+Etapa 4 — UI Tauri + Svelte (`src-tauri` e frontend só entram lá).
 
 ## Specs
 - `SPECS/00-stack.md` — decisão de stack e justificativas

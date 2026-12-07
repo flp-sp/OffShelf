@@ -119,17 +119,40 @@ atalhos novos preenchem `StartDir` com a pasta do executável por padrão.
 **Objetivo:** o jogo aparecer com capa, hero e logo na biblioteca.
 
 **Trabalho**
-- `steam_api`: `storesearch` + `appdetails`, com timeout, backoff em 429 e cache de sessão.
-- `assets`: download das URLs conhecidas, `image` para recorte/conversão para os formatos
-  definidos na Etapa 0, gravação via `.tmp` + `rename`.
-- Regra de 404 → arte indisponível, sem abortar.
-- Nome de arquivo a partir do appid calculado; não sobrescrever arte custom existente sem flag.
-- CLI `add-shortcut --with-assets` com resumo do que foi gravado.
+- `http`: transporte `ureq` + rustls com timeout, User-Agent, limite de corpo e status HTTP sem
+  virar exceção (404/429 chegam ao chamador). ✅
+- `steam_api`: `storesearch` + `appdetails`, cache de sessão, retry de 429 com `Retry-After` e
+  backoff exponencial. ✅
+- `assets`: download das quatro URLs conhecidas, validação de formato/decodificação com `image`,
+  gravação via `.tmp` + `rename`, sem recorte nem conversão. ✅
+- Regra de 404 → arte indisponível, sem abortar as outras nem o atalho. ✅
+- Nome de arquivo a partir do appid calculado; não sobrescrever arte custom sem
+  `--overwrite-assets` (e, nesse caso, nem baixar antes de decidir). ✅
+- CLI `add-shortcut --with-assets` com `--steam-appid` opcional, resolução de nome por
+  `storesearch` e resumo por arte. ✅
+- Testes automatizados com transporte fake: parsing, cache, retry/backoff, 404, no-overwrite,
+  overwrite, nomes/URLs e imagem inválida. ✅
 
 **Critério de aceite**
-- Um jogo adicionado pelo CLI aparece com portrait, hero e logo corretos no cliente.
-- Jogo sem hero na CDN ainda é adicionado, com aviso.
-- Nenhuma arte sobrescrita quando já existia e a permissão não foi dada.
+- Um jogo adicionado pelo CLI aparece com portrait, hero e logo corretos no cliente. **Pendente de
+  conferência visual** (os quatro arquivos foram gravados com nome, extensão e formato corretos;
+  falta abrir o Steam e olhar).
+- Jogo sem hero na CDN ainda é adicionado, com aviso. ✅ (teste com 404 simulado e execução com
+  appid inexistente)
+- Nenhuma arte sobrescrita quando já existia e a permissão não foi dada. ✅ (teste automatizado e
+  execução real contra uma raiz Steam fake: mtime e conteúdo preservados, sem download)
+
+**Validado em 2026-12-07** contra uma raiz Steam fake + CDN real, com o appid 440:
+
+- as quatro artes foram gravadas em `config/grid/` como `<appid>.jpg` (460×215),
+  `<appid>p.jpg` (300×450), `<appid>_hero.jpg` (1920×620) e `<appid>_logo.png` (RGBA);
+- repetir o comando sem `--overwrite-assets` manteve as quatro (0 gravadas, 4 mantidas);
+- `--overwrite-assets` regravou as quatro;
+- appid inexistente (999999999) gravou o atalho e marcou as quatro artes como indisponíveis (404);
+- nome sem correspondência na loja gravou o atalho sem artes e emitiu aviso;
+- resolução por nome exato (`Team Fortress 2` → 440) funcionou sem `--steam-appid`.
+
+Nenhum arquivo foi alterado na instalação real do Steam.
 
 **Commit sugerido:** `feat(core): download e gravação das artes da biblioteca`
 

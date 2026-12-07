@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
@@ -51,6 +51,20 @@ pub enum Error {
 
     #[error("atalho inválido: {message}")]
     InvalidShortcut { message: String },
+
+    #[error("não foi possível consultar a Steam em {url}: {message}")]
+    Api { url: String, message: String },
+
+    #[error("imagem inválida em {path}: {message}")]
+    InvalidImage { path: PathBuf, message: String },
+
+    #[error("nenhum jogo encontrado na loja Steam para \"{query}\"")]
+    GameNotFound { query: String },
+
+    #[error(
+        "mais de um jogo encontrado para \"{query}\": {candidates}. Use --steam-appid <id> para escolher"
+    )]
+    AmbiguousGame { query: String, candidates: String },
 }
 
 impl Error {
@@ -62,6 +76,20 @@ impl Error {
 
     pub(crate) fn shortcut(message: impl Into<String>) -> Self {
         Error::InvalidShortcut {
+            message: message.into(),
+        }
+    }
+
+    pub(crate) fn api(url: impl Into<String>, message: impl Into<String>) -> Self {
+        Error::Api {
+            url: url.into(),
+            message: message.into(),
+        }
+    }
+
+    pub(crate) fn invalid_image(path: &Path, message: impl Into<String>) -> Self {
+        Error::InvalidImage {
+            path: path.to_path_buf(),
             message: message.into(),
         }
     }

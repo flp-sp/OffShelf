@@ -24,12 +24,13 @@ Offshelf/
 │   │   │   ├── grid.rs         # leitura de config/grid/ e nomes de arquivo
 │   │   │   ├── vdf/            # VDF texto (leitura) e VDF binário (leitura + escrita)
 │   │   │   ├── shortcut.rs     # modelo tipado de atalho (from_object/to_object) e parse_shortcuts
-│   │   │   ├── library.rs      # (Etapa 2) "adicionar à biblioteca", backup, escrita atômica
-│   │   │   ├── steam_api.rs    # (Etapa 3) storesearch / appdetails
-│   │   │   ├── assets.rs       # (Etapa 3) download + conversão das artes
+│   │   │   ├── library.rs      # "adicionar à biblioteca", backup, escrita atômica
+│   │   │   ├── http.rs         # transporte GET (ureq + rustls), status sem virar erro
+│   │   │   ├── steam_api.rs    # storesearch / appdetails, cache e retry 429
+│   │   │   ├── assets.rs       # download e gravação das quatro artes
 │   │   │   └── desktop.rs      # (Etapa 5) atalho no desktop opcional
 │   │   └── tests/              # testes de integração + fixtures reais anonimizadas
-│   └── offshelf-cli/           # binário `offshelf` (inspeção; cresce nas Etapas 2/3)
+│   └── offshelf-cli/           # binário `offshelf` (inspeção, add-shortcut e artes)
 ├── src-tauri/                  # (Etapa 4) casca Tauri + commands
 ├── src/                        # (Etapa 4) frontend Svelte 5
 └── .github/workflows/          # (Etapa 6) build, test, release
@@ -51,8 +52,8 @@ Fatos obtidos rodando `offshelf dump` contra a instalação real desta máquina 
 | D4 | `Exe` é gravado **com aspas literais dentro da string** (`"\"/caminho/jogo.exe\""`), enquanto `StartDir` **não** tem aspas | **observado** nas duas entradas; implementação precisa tolerar os dois casos |
 | D5 | O `appid` **não** é reproduzível por hash do par `(exe, nome)`. Testado em 2 entradas, uma delas criada pelo próprio Steam (`gta-vc.exe`, `appid -357265904` / u32 `3937701392`): crc32, crc32c, fnv1a, xxh32, murmur3 e md5/sha1/sha256 truncados, em UTF-8 e UTF-16, com/sem aspas, com barra invertida, com NUL, nas duas ordens e em 6 separadores — **nada bate** | gerador do Steam é **desconhecido**; não é necessário |
 | D6 | O Steam **não recalcula** o `appid` de atalhos existentes: a entrada criada por instalador de terceiro (D5 anterior) persistiu com o appid que o instalador escolheu, e o Steam a indexou normalmente (`config/librarycache/3098460884.json`, com seção `customimage`) | **confirmado** — decisão de projeto abaixo |
-| D7 | Os nomes em `config/grid/` são `<appid><sufixo>.<ext>`, com o appid na forma **não assinada**: `<appid>.jpg` (capa larga), `<appid>p.jpg` (portrait), `<appid>_hero.jpg`, `<appid>_logo.jpg`. A extensão segue o arquivo enviado (`.jpg` nos placeholders) | **confirmado** |
-| D8 | O Steam **não valida dimensão nem converte** a arte enviada (aceitou 1332×850 em todos os slots) e não gerou variantes `_2x` | **confirmado**; `_2x` e `_icon` não apareceram |
+| D7 | Os nomes em `config/grid/` são `<appid><sufixo>.<ext>`, com o appid na forma **não assinada**: `<appid>.jpg` (capa larga), `<appid>p.jpg` (portrait), `<appid>_hero.jpg`, `<appid>_logo.<ext>`. A extensão segue o arquivo enviado; o placeholder do fixture era JPEG, por isso apareceu `_logo.jpg` | **confirmado** |
+| D8 | O Steam **não valida dimensão nem converte** a arte enviada (aceitou 1332×850 em todos os slots) e não gerou variantes `_2x` locais | **confirmado**; a CDN tem `_2x`, mas o cliente não cria `_2x` nem `_icon` |
 
 ### Consequência de D5 + D6
 
@@ -265,40 +266,53 @@ detecção específica (Windows, Etapa 7).
 
 ```
 offshelf add-shortcut --name <nome> --exe <caminho> [--start-dir <dir>] \
-                      [--launch-options <args>] [--steam <raiz>]
+                      [--launch-options <args>] [--steam-appid <id>] \
+                      [--with-assets] [--overwrite-assets] [--steam <raiz>]
 ```
 
 Cria ou atualiza o atalho do usuário ativo e imprime ação, appid (com e sem sinal), caminho do
 arquivo, backup e os nomes de arte esperados em `config/grid/`. `--steam` aponta para uma raiz
 alternativa, usado para testar contra uma cópia sem tocar na instalação real.
 
+Com `--with-assets`, baixa as quatro artes depois de gravar o atalho e imprime o resultado de cada
+uma. `--steam-appid` informa o appid da loja; sem ele, o nome é resolvido por `storesearch` (regras
+acima). `--overwrite-assets` substitui artes existentes; sem a flag, elas são preservadas. Falha de
+arte (inclusive não achar o jogo ou ambiguidade) é aviso, nunca erro fatal: o atalho permanece.
+
 ## Artes em `config/grid/`
 
-**Confirmado (D7)**, com arte custom aplicada pela UI do Steam:
+**Confirmado (D7)** pelo fixture e conferido na CDN em 2026-12-07:
 
-| Arte | Arquivo local | Origem na CDN |
-|---|---|---|
-| Capa larga (grid) | `<appid>.jpg` | `header.jpg` (460×215; os placeholders 1332×850 mantêm essa proporção) |
-| Portrait / capa da biblioteca (600×900) | `<appid>p.jpg` | `library_600x900.jpg` |
-| Hero (fundo) | `<appid>_hero.jpg` | `library_hero.jpg` |
-| Logo | `<appid>_logo.jpg` | `logo.png` (RGBA → precisa PNG) |
+| Arte | Arquivo local | Origem na CDN | Dimensão da origem (medida) |
+|---|---|---|---|
+| Capa larga (grid) | `<appid>.jpg` | `header.jpg` | 460×215 |
+| Portrait / capa da biblioteca | `<appid>p.jpg` | `library_600x900.jpg` | 300×450 |
+| Hero (fundo) | `<appid>_hero.jpg` | `library_hero.jpg` | 1920×620 |
+| Logo | `<appid>_logo.png` | `logo.png` | PNG RGBA; dimensões variam (640×98, 640×360, 4731×1018, …) |
+
+As dimensões foram medidas em appids de épocas diferentes (220, 400, 440, 620, 1091500, 1245620,
+2358720, 367520) e foram as mesmas para todos. O sufixo `600x900` no nome da origem não indica a
+dimensão do arquivo base: é a variante `_2x` que tem 600×900.
 
 Regras derivadas da observação:
 - `appid` no nome do arquivo é o **não assinado** (`3937701392`), o mesmo número do `appid` int32.
 - A extensão segue o arquivo enviado — o Steam não converte formato (D8). O OffShelf usa a
-  extensão da origem: `.jpg` para capa/portrait/hero, `.png` para logo (alfa).
+  extensão da origem: `.jpg` para capa/portrait/hero e `.png` para logo (alfa). O fixture tem
+  `_logo.jpg` apenas porque o placeholder aplicado pela UI era JPEG.
 - O Steam não valida dimensão e não gera variantes: gravamos o arquivo **como vem da CDN**, sem
-  recorte nem reescala (hero em 3840×1240, portrait em 600×900, logo em RGBA). Se algum dia for
-  preciso reescalar, é decisão de produto, não requisito do Steam.
+  recorte nem reescala. Se algum dia for preciso reescalar, é decisão de produto, não requisito do
+  Steam.
 - `<appid>p` é o **portrait**; o sufixo vem depois dos dígitos, sem separador. Os outros usam `_`.
+- O fixture usou a **mesma imagem 1332×850** nos quatro slots, então ele prova os nomes e que o
+  Steam aceita dimensões arbitrárias, mas não serve para inferir a proporção de cada slot.
 
 Fora do v1:
 - Ícone: a UI de arte custom do Steam oferece **quatro** slots (capa larga, portrait, hero, logo) e
   nenhum arquivo `<appid>_icon.<ext>` apareceu em `grid/`. O campo `icon` do `shortcuts.vdf` é um
   caminho livre para um arquivo de ícone do atalho, não um nome derivado do appid — então ícone não
   entra no v1 (nem pelo `grid/`, nem pelo campo `icon`).
-- Variantes `_2x`: não são geradas pelo Steam e não foram observadas. O v1 grava só a versão base —
-  o Steam escala.
+- Variantes `_2x`: a CDN tem `library_600x900_2x.jpg` (600×900), mas o Steam não cria `_2x` local e
+  o v1 grava só a versão base (300×450) — o cliente escala.
 
 ## Steam Store API
 
@@ -309,27 +323,62 @@ Sem chave, sem CORS (chamadas feitas no Rust).
 | Busca por nome | `https://store.steampowered.com/api/storesearch/` | `term`, `l=portuguese`, `cc=BR` |
 | Detalhes | `https://store.steampowered.com/api/appdetails` | `appids=<id>`, `l=portuguese`, `cc=BR` |
 
+Campos usados de `storesearch`: `id`, `name`, `type` (sempre `"app"`), `tiny_image`.
 Campos usados de `appdetails`: `type`, `name`, `steam_appid`, `short_description`, `developers`,
 `publishers`, `genres`, `release_date`, `header_image`, `capsule_image`.
 
+A resposta de `appdetails` é um objeto indexado pelo appid, com `success` e `data`. Um
+`success: false` significa appid inválido ou jogo fora da loja — vira erro acionável, não lista
+vazia.
+
 Regras:
-- Filtrar `type == "game"` (ou permitir `dlc`/`demo` com aviso).
-- Respeitar um cache local em memória durante a sessão (evitar refetch ao voltar na lista).
-- Tratar HTTP 429 com backoff e mensagem clara.
+- `type == "game"` é aceito sem aviso; `dlc`, `demo` e outros tipos são aceitos com aviso no CLI.
+- Cache em memória durante a sessão: buscas (inclusive as vazias) por termo normalizado e detalhes
+  bem-sucedidos por appid. Falhas não entram no cache.
+- HTTP 429: até 3 tentativas no total. Respeita `Retry-After` inteiro (segundos); sem o cabeçalho,
+  backoff exponencial de 1s e 2s, limitado a 8s. Se continuar 429, o erro pede para aguardar e
+  tentar de novo.
+- Timeout de 20s por requisição e 10s de conexão; `User-Agent: OffShelf/<versão>`; corpo limitado
+  a 32 MiB.
 - `cc`/`l` são fixos (`BR`/`portuguese`) no v1; tornar configurável fica para depois.
+- Status HTTP **não** vira erro no transporte: 404 e 429 chegam como resposta para o chamador
+  decidir. Apenas falha de rede/TLS/timeout vira `Error::Api`.
+
+### Resolução de nome no CLI
+
+`add-shortcut --with-assets` sem `--steam-appid` busca o nome em `storesearch`:
+
+1. nome exato, sem diferenciar caixa, vence;
+2. se houver um único resultado, ele é usado;
+3. com vários resultados e sem nome exato, o CLI **não adivinha**: lista até 6 candidatos e pede
+   `--steam-appid <id>`.
+
+Qualquer falha nessa resolução (rede, nenhum resultado, ambiguidade) é **aviso**: o atalho já foi
+criado e continua válido sem artes.
 
 ## Download das artes
 
 Base: `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/<appid>/<arquivo>`
 
-Confirmado como existente (testado com appid 440): `header.jpg`, `library_600x900.jpg`,
-`library_600x900_2x.jpg`, `library_hero.jpg`, `logo.png`, `capsule_616x353.jpg`.
-Confirmado como **inexistente**: `library_hero_2x.jpg`.
+Arquivos usados pelo OffShelf: `header.jpg`, `library_600x900.jpg`, `library_hero.jpg`,
+`logo.png`. Também existem na CDN `library_600x900_2x.jpg` e `capsule_616x353.jpg`; confirmado como
+**inexistente** `library_hero_2x.jpg`.
+
+O appid da URL é o **da loja**; o nome local usa o **appid do atalho**. `assets::plans(store_appid,
+target_appid)` gera os quatro planos (`AssetPlan { kind, url, file_name }`).
 
 Regras:
-- 404 em uma arte não aborta a operação; registra "indisponível" e segue.
-- Grava direto no destino final via `.tmp` + `rename`.
-- Nunca sobrescreve arte existente sem confirmar na UI (o usuário pode ter arte custom).
+- Cada arte tem resultado independente: `Saved { bytes }`, `SkippedExisting` ou
+  `Unavailable { reason }`. 404, falha de rede, status fora de 2xx, imagem inválida ou erro local de
+  escrita viram `Unavailable`; nunca abortam as outras artes nem a criação do atalho.
+- Sem permissão de sobrescrita, se o destino já existe o arquivo **nem é baixado**: arte custom do
+  usuário é preservada.
+- Com `--overwrite-assets`, substitui via `.tmp` + `rename` no mesmo diretório.
+- Antes do `rename`, valida o formato esperado (`image::guess_format`) e decodifica a imagem com a
+  crate `image`; uma página HTML com status 200 é rejeitada. Não há recorte, reescala nem conversão.
+- `config/grid/` é criado se não existir; falha de criação também vira `Unavailable` por arte.
+- O CLI imprime uma linha por arte e um resumo (`gravada`, `mantida`, `indisponível`); qualquer
+  arte indisponível gera aviso, mas o comando termina com sucesso.
 
 ## Atalho no desktop (opcional, desmarcado)
 
@@ -353,20 +402,25 @@ Nunca falhar a operação principal por causa disso: erro no atalho é reportado
 
 ```rust
 pub enum Error {
-    SteamNotFound,
-    ActiveUserNotFound,
-    ShortcutsRead(PathBuf, io::Error),
-    ShortcutsParse(String),
-    ShortcutsWrite(PathBuf, io::Error),
-    ValidationFailed { restored: bool },
-    Api(String),
-    AssetUnavailable { kind: AssetKind, url: String },
-    PermissionDenied(PathBuf),
-    FeaturesDisabled,
+    SteamNotFound { searched: String },
+    ActiveUserNotFound { userdata: PathBuf },
+    Read { path: PathBuf, source: io::Error },
+    List { path: PathBuf, source: io::Error },
+    Write { path: PathBuf, source: io::Error },
+    ValidationRolledBack { path: PathBuf, reason: String },
+    ValidationRestoreFailed { path: PathBuf, backup: PathBuf, reason: String, restore: String },
+    Vdf { message: String },
+    InvalidShortcut { message: String },
+    Api { url: String, message: String },
+    InvalidImage { path: PathBuf, message: String },
+    GameNotFound { query: String },
+    AmbiguousGame { query: String, candidates: String },
 }
 ```
 
-Cada erro precisa de mensagem acionável em português; nada de "erro desconhecido".
+Cada erro precisa de mensagem acionável em português; nada de "erro desconhecido". Arte
+indisponível **não** é erro fatal: vira `AssetStatus::Unavailable`, porque a operação principal
+(atalho) já foi concluída.
 
 ## Superfície Tauri (`#[tauri::command]`)
 

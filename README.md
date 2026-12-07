@@ -72,6 +72,14 @@ O projeto é guiado por especificação. Antes de escrever código, leia:
 - [`SPECS/02-tecnico.md`](SPECS/02-tecnico.md) — detalhes técnicos (itens `[VALIDAR]` são hipóteses)
 - [`SPECS/03-plano.md`](SPECS/03-plano.md) — etapas e critérios de aceite
 
+Enquanto a interface não existe, a inspeção é feita por CLI (somente leitura):
+
+```sh
+cargo run -p offshelf-cli -- dump              # instalação, usuário ativo, atalhos e grid
+cargo run -p offshelf-cli -- dump --all-fields # com todos os campos e tipos de cada atalho
+cargo test && cargo clippy --all-targets -- -D warnings
+```
+
 ## Limitações conhecidas
 
 - Só há arte automática para jogos presentes no catálogo da Steam. Jogos fora da loja recebem o

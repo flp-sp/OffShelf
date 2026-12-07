@@ -25,23 +25,30 @@ Ordem escolhida: **Linux primeiro**, Windows por último reaproveitando o mesmo 
 gravação, e deixar o esqueleto do projeto compilando.
 
 **Trabalho**
-1. `git init`, `.gitignore` (Rust + Node + Tauri), `rustfmt`/`clippy` configurados.
-2. Workspace Rust com `crates/offshelf-core` e `src-tauri`; frontend Vite + Svelte 5 + TS.
-3. Binário de inspeção **somente leitura** (`offshelf-core` + exemplo `dump-shortcuts`):
-   - lê `loginusers.vdf` e resolve o usuário ativo;
-   - lê `shortcuts.vdf` binário e imprime a árvore como texto;
-   - lista `config/grid/` com dimensões de cada imagem.
-4. **Ação do usuário (necessária):** no cliente Steam, adicionar manualmente um jogo não-Steam,
-   definir artes custom (portrait, hero, logo, ícone) e depois fechar o Steam.
-5. Rodar o `dump-shortcuts` contra esse `shortcuts.vdf` e contra a `grid/` resultante; anotar:
-   nomes reais dos arquivos, dimensões, quais campos existem, valor de `appid`, e se o appid
-   bate com `crc32(exe_lowercase + appname)`.
-6. Salvar o arquivo como fixture anonimizada em `crates/offshelf-core/tests/fixtures/`.
+1. `.gitignore` (Rust + Node + Tauri), `rustfmt`/`clippy` configurados. ✅
+2. Workspace Rust com `crates/offshelf-core` e `crates/offshelf-cli`. ✅
+   (`src-tauri` e o frontend Svelte foram movidos para a Etapa 4: trazer UI para cá só faria todo
+   `cargo test` compilar Tauri sem nenhuma validação em troca.)
+3. Binário de inspeção **somente leitura** `offshelf dump`: ✅
+   - lê `loginusers.vdf` e resolve o usuário ativo (com a conversão SteamID64 → SteamID32);
+   - lê `shortcuts.vdf` binário e imprime a árvore, tipos e candidatos de `crc32` para o `appid`;
+   - lista `config/grid/` com dimensões, sufixo e atalho correspondente.
+4. **Ação do usuário (pendente):** no cliente Steam, adicionar um jogo não-Steam **pelo próprio
+   Steam** (não por instalador de terceiro), definir artes custom (portrait, hero, logo, ícone) e
+   fechar o Steam.
+5. Rodar `offshelf dump` de novo e conferir: nomes reais em `grid/`, dimensões, e qual candidato de
+   `crc32` bate com o `appid` da entrada.
+6. Salvar `shortcuts.vdf` (anonimizado) como fixture em `crates/offshelf-core/tests/fixtures/`.
+
+**Já validado** (ver "Descobertas da Etapa 0" em `02-tecnico.md`): formato binário, campos reais e
+tipos, SteamID32 em `userdata/`, aspas em `Exe`. **Continua aberto**: fórmula do `appid` e nomes em
+`config/grid/` — ambos dependem do passo 4.
 
 **Critério de aceite**
-- `cargo test` e `cargo clippy` sem warnings no workspace.
+- `cargo test` e `cargo clippy --all-targets -- -D warnings` verdes no workspace. ✅
 - `02-tecnico.md` atualizado: cada **[VALIDAR]** vira fato com evidência (ou muda de estratégia).
-- Fixture real comitada.
+  Parcial: D1–D4 resolvidos, D5–D6 pendentes.
+- Fixture real comitada. Pendente.
 
 **Commit sugerido:** `chore: bootstrap do workspace e dump de shortcuts para validação`
 
@@ -52,12 +59,13 @@ gravação, e deixar o esqueleto do projeto compilando.
 **Objetivo:** localizar a instalação correta e ler `shortcuts.vdf` sem gravar nada.
 
 **Trabalho**
-- `paths::detect()` com candidatos nativo/Flatpak, validando por `config/loginusers.vdf`.
-- `active_user()` com `AutoLogin` → `timestamp` → mtime, cada passo testado.
+- `paths::detect()` com candidatos nativo/Flatpak, validando por `config/loginusers.vdf`. ✅
+- `active_user()` com `AutoLogin` → `timestamp` → mtime, com conversão SteamID64 → SteamID32. ✅
 - Parser VDF texto (para `loginusers.vdf`) e **parser VDF binário** com tipos
-  string/int32/float/pointer/color/uint64/end.
-- `Shortcut` model com conversão para/de árvore VDF.
-- Testes unitários com fixtures; teste de ida e volta (parse → serialize → parse == original).
+  string/int32/float/pointer/color/uint64/end. ✅
+- **Falta:** `Shortcut` model (struct tipada sobre a árvore VDF) e conversão para/de árvore.
+- **Falta:** teste de ida e volta (parse → serialize → parse == original) — o serializador binário
+  entra na Etapa 2, então o round-trip fechado só existe lá; aqui vale comparar a árvore.
 
 **Critério de aceite**
 - Em Linux nativo e em Flatpak simulado (diretório fake), a detecção retorna o caminho esperado.
@@ -114,6 +122,7 @@ gravação, e deixar o esqueleto do projeto compilando.
 **Objetivo:** o fluxo de `01-escopo.md` executável por interface.
 
 **Trabalho**
+- Criar `src-tauri` (Tauri v2) e o frontend `src/` (Vite + Svelte 5 + TS), com os assets do ícone.
 - Comandos Tauri listados em `02-tecnico.md`, tipados e compartilhados com o frontend.
 - Tela de busca (nome + AppID), lista com miniaturas, estado de carregando/erro.
 - Tela de preview com as artes e checkboxes; formulário de nome/executável/opções de lançamento
@@ -191,7 +200,7 @@ gravação, e deixar o esqueleto do projeto compilando.
 
 ## Progresso
 
-- [ ] Etapa 0 — bootstrap + validação empírica
+- [ ] Etapa 0 — bootstrap + validação empírica (bootstrap e `offshelf dump` prontos; falta o atalho criado pelo Steam)
 - [ ] Etapa 1 — descoberta + leitura
 - [ ] Etapa 2 — escrita
 - [ ] Etapa 3 — artes

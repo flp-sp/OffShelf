@@ -29,6 +29,14 @@ App desktop **Tauri v2** com core em **Rust** e UI em **Svelte 5 + Vite + TypeSc
 
 ## Fatos verificados no ambiente (não são suposições)
 - Steam nativo em `~/.local/share/Steam`; userdata `1329298900`; `config/shortcuts.vdf` (480 B); `config/grid/` vazia.
+- `userdata/` é nomeado pelo **SteamID32**: `account_id = steam_id64 − 76561197960265728`
+  (`76561199289564628` → `1329298900`). Não usar o SteamID64 de `loginusers.vdf` como caminho.
+- `shortcuts.vdf` real: começa em `0x00 "shortcuts"\0`, chaves `"0"`, `"1"`, termina em `0x08 0x08`.
+  Campos e tipos em `SPECS/02-tecnico.md` (D3). `Exe` vem com aspas literais no valor, `StartDir` sem.
+- Fórmula do `appid` de atalho não-Steam **não comprovada**: a única entrada real da máquina foi
+  criada por instalador de terceiro e não bate com nenhum candidato de `crc32`.
+  Nomes de arquivo em `config/grid/` também não comprovados (pasta estava vazia).
+  Ambos dependem de um atalho criado pelo próprio Steam — `offshelf dump` mostra a evidência.
 - `config/loginusers.vdf` traz `AutoLogin` e `timestamp` por conta.
 - CORS: `store.steampowered.com`, `steamcommunity.com/actions/SearchApps` e SteamGridDB **não** liberam
   `Access-Control-Allow-Origin`; a CDN de imagens da Steam libera `*`. Por isso todo HTTP é feito no Rust.
@@ -55,9 +63,16 @@ SPECS/                  # 00-stack, 01-escopo, 02-tecnico, 03-plano
 ```
 
 ## Estado atual
-Etapa 0 em `SPECS/03-plano.md`: repo git ainda não inicializado; nada de código escrito.
-Aguardando o autor criar um atalho não-Steam manual no Steam com artes custom para validar nomes em
-`config/grid/` e o cálculo do appid.
+Etapa 0 **em andamento** (`SPECS/03-plano.md`). Já existe:
+
+- workspace Rust com `crates/offshelf-core` + `crates/offshelf-cli` (`cargo test` e
+  `cargo clippy --all-targets -- -D warnings` verdes);
+- `offshelf dump`: resolve o usuário ativo, lê `shortcuts.vdf` binário com tipos, testa os
+  candidatos de `crc32` do `appid` e lista `config/grid/`. Somente leitura.
+
+Falta para fechar a etapa: o autor criar **no cliente Steam** um atalho não-Steam com artes custom,
+rodar `offshelf dump` e confirmar a fórmula do `appid` e os nomes em `grid/`.
+`src-tauri` e o frontend Svelte só entram na Etapa 4.
 
 ## Specs
 - `SPECS/00-stack.md` — decisão de stack e justificativas

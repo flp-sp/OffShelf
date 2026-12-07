@@ -1,0 +1,299 @@
+//! `offshelf` — ferramenta de linha de comando.
+//!
+//! Nesta etapa existe apenas o subcomando `dump`, totalmente somente-leitura. O objetivo é
+//! inspecionar uma instalação real do Steam e **provar ou derrubar** as hipóteses marcadas como
+//! `[VALIDAR]` em `SPECS/02-tecnico.md` antes de escrever qualquer código de gravação.
+
+use std::{fs, path::PathBuf, process::ExitCode};
+
+use clap::{Parser, Subcommand};
+use offshelf_core::{
+    Value, appid,
+    grid::{self, GridEntry},
+    paths::{self, SteamInstall, SteamUser},
+    vdf,
+};
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "offshelf",
+    version,
+    about = "Ferramentas do OffShelf (somente leitura)"
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// Mostra a instalação encontrada, o usuário ativo, os atalhos e a pasta grid.
+    Dump {
+        /// Usa este diretório do Steam em vez de detectar automaticamente.
+        #[arg(long)]
+        steam: Option<PathBuf>,
+
+        /// Mostra todos os campos de cada atalho, não só os relevantes.
+        #[arg(long)]
+        all_fields: bool,
+    },
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    match run(cli) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("erro: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(cli: Cli) -> offshelf_core::Result<()> {
+    match cli.command {
+        Command::Dump { steam, all_fields } => dump(steam, all_fields),
+    }
+}
+
+fn dump(steam: Option<PathBuf>, all_fields: bool) -> offshelf_core::Result<()> {
+    let install = match steam {
+        Some(root) => SteamInstall::from_root(root)?,
+        None => paths::detect()?,
+    };
+
+    section("instalação");
+    println!("raiz       {}", install.root().display());
+    println!("tipo       {}", install.kind().as_str());
+    println!("userdata   {}", install.userdata_dir().display());
+
+    section("contas");
+    let users = install.read_login_users()?;
+    if users.is_empty() {
+        println!("(nenhuma conta em loginusers.vdf)");
+    } else {
+        for user in &users {
+            println!(
+                "{}{:<20} auto_login={} timestamp={}",
+                if user.auto_login { "* " } else { "  " },
+                display_name(user),
+                user.auto_login,
+                user.timestamp
+            );
+        }
+    }
+
+    let user = install.active_user()?;
+    section("usuário ativo");
+    println!("steam_id   {}", user.steam_id);
+    println!("nome       {}", display_name(&user));
+    if let Some(directory) = &user.directory {
+        println!("diretório  {}", directory.display());
+    }
+
+    section("shortcuts.vdf");
+    let shortcuts_path = install.shortcuts_path(&user);
+    println!("arquivo    {}", shortcuts_path.display());
+
+    let mut shortcut_appids: Vec<AppIdRecord> = Vec::new();
+    match fs::read(&shortcuts_path) {
+        Err(source) if source.kind() == std::io::ErrorKind::NotFound => {
+            println!("(ainda não existe — crie um atalho não-Steam no cliente e rode de novo)");
+        }
+        Err(source) => {
+            return Err(offshelf_core::Error::Read {
+                path: shortcuts_path,
+                source,
+            });
+        }
+        Ok(bytes) => {
+            println!("tamanho    {} bytes", bytes.len());
+            let parsed = vdf::binary::parse(&bytes)?;
+            let entries = parsed
+                .as_object()
+                .and_then(|root| root.get("shortcuts"))
+                .and_then(Value::as_object);
+
+            match entries {
+                None => println!("(arquivo sem a chave raiz \"shortcuts\")"),
+                Some(entries) if entries.is_empty() => println!("(nenhum atalho cadastrado)"),
+                Some(entries) => {
+                    for (index, (_, value)) in entries.iter().enumerate() {
+                        shortcut_appids.push(print_shortcut(index, value, all_fields));
+                    }
+                }
+            }
+        }
+    }
+
+    let grid_dir = install.grid_dir(&user);
+    section("config/grid");
+    println!("diretório  {}", grid_dir.display());
+    match grid::list(&grid_dir) {
+        Ok(entries) if entries.is_empty() => println!("(vazia)"),
+        Ok(entries) => print_grid(&entries, &shortcut_appids),
+        Err(error) => println!("(não foi possível listar: {error})"),
+    }
+
+    println!();
+    println!("Nada foi gravado: este comando é somente leitura.");
+    Ok(())
+}
+
+#[derive(Debug, Clone)]
+struct AppIdRecord {
+    index: usize,
+    name: String,
+    appid_unsigned: Option<u32>,
+}
+
+fn print_shortcut(index: usize, value: &Value, all_fields: bool) -> AppIdRecord {
+    let Some(fields) = value.as_object() else {
+        println!("\n[{index}] (valor não é um objeto) {value}");
+        return AppIdRecord {
+            index,
+            name: String::new(),
+            appid_unsigned: None,
+        };
+    };
+
+    let name = field(fields, "AppName").unwrap_or_default();
+    let exe_raw = field(fields, "Exe").unwrap_or_default();
+    let start_dir = field(fields, "StartDir").unwrap_or_default();
+    let appid_raw = fields.get("appid").and_then(Value::as_int);
+    let appid_unsigned = appid_raw.map(|value| value as u32);
+
+    println!();
+    println!("[{index}] {name}");
+
+    if all_fields {
+        for (key, field_value) in fields {
+            println!(
+                "    {key:<24} {:<10} {field_value}",
+                field_value.type_name()
+            );
+        }
+    } else {
+        for key in [
+            "AppName",
+            "Exe",
+            "StartDir",
+            "LaunchOptions",
+            "icon",
+            "tags",
+        ] {
+            let Some(field_value) = fields.get(key) else {
+                continue;
+            };
+            println!("    {key:<18} {field_value}");
+        }
+    }
+
+    if let Some(raw) = appid_raw {
+        println!("    {:<18} {}  (u32 {})", "appid", raw, raw as u32);
+    } else {
+        println!("    {:<18} (ausente)", "appid");
+    }
+
+    if !exe_raw.is_empty() {
+        println!(
+            "    {:<18} {}",
+            "aspas no Exe",
+            if appid::has_quotes(&exe_raw) {
+                "sim"
+            } else {
+                "não"
+            }
+        );
+        if !start_dir.is_empty() {
+            println!(
+                "    {:<18} {}",
+                "aspas no StartDir",
+                if appid::has_quotes(&start_dir) {
+                    "sim"
+                } else {
+                    "não"
+                }
+            );
+        }
+
+        println!("    candidatos de appid (crc32):");
+        for candidate in appid::candidates(&exe_raw, &name) {
+            let matches = match appid_raw {
+                Some(raw) => candidate.value as i32 == raw || candidate.value == raw as u32,
+                None => false,
+            };
+            println!(
+                "        {} {:<42} {:>10}  (u32 {})",
+                if matches { "✓" } else { " " },
+                candidate.label,
+                candidate.as_i32(),
+                candidate.value
+            );
+        }
+        let any_match = appid_raw.is_some_and(|raw| {
+            appid::candidates(&exe_raw, &name)
+                .iter()
+                .any(|candidate| candidate.value as i32 == raw || candidate.value == raw as u32)
+        });
+        if appid_raw.is_some() && !any_match {
+            println!("        ✗ nenhum candidato bateu: a fórmula precisa ser corrigida na spec");
+        }
+    }
+
+    AppIdRecord {
+        index,
+        name,
+        appid_unsigned,
+    }
+}
+
+fn print_grid(entries: &[GridEntry], shortcuts: &[AppIdRecord]) {
+    println!("{} arquivo(s):", entries.len());
+    for entry in entries {
+        let dimensions = match entry.dimensions {
+            Some((width, height)) => format!("{width}x{height}"),
+            None => "dimensão desconhecida".to_string(),
+        };
+        let owner = entry
+            .appid_in_name()
+            .and_then(|appid| {
+                shortcuts
+                    .iter()
+                    .find(|shortcut| shortcut.appid_unsigned == Some(appid))
+                    .map(|shortcut| format!("atalho [{}] {}", shortcut.index, shortcut.name))
+            })
+            .unwrap_or_else(|| "sem atalho correspondente".to_string());
+
+        println!(
+            "    {:<26} {:<12} {:>8} B  sufixo={:<8} {owner}",
+            entry.name,
+            dimensions,
+            entry.bytes,
+            entry.suffix_in_name().unwrap_or("-")
+        );
+    }
+}
+
+fn field(object: &offshelf_core::Object, key: &str) -> Option<String> {
+    match object.get(key) {
+        Some(Value::String(value)) | Some(Value::WideString(value)) => Some(value.clone()),
+        Some(other) => Some(other.to_string()),
+        None => None,
+    }
+}
+
+fn display_name(user: &SteamUser) -> String {
+    if !user.persona_name.is_empty() {
+        user.persona_name.clone()
+    } else if !user.account_name.is_empty() {
+        user.account_name.clone()
+    } else {
+        "(sem nome)".to_string()
+    }
+}
+
+fn section(title: &str) {
+    println!();
+    println!("== {title} ==");
+}

@@ -1,0 +1,16 @@
+[package]
+name = "offshelf-cli"
+description = "Ferramenta de linha de comando do OffShelf"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "offshelf"
+path = "src/main.rs"
+
+[dependencies]
+offshelf-core = { path = "../offshelf-core" }
+clap.workspace = true

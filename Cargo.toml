@@ -1,0 +1,18 @@
+[workspace]
+resolver = "3"
+members = ["crates/offshelf-core", "crates/offshelf-cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "GPL-2.0-only"
+authors = ["Francisco Felipe"]
+
+[workspace.dependencies]
+thiserror = "2"
+indexmap = "2"
+crc32fast = "1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+clap = { version = "4", features = ["derive"] }
+tempfile = "3"

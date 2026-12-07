@@ -1,12 +1,19 @@
-//! Atalho opcional no desktop do Linux (`.desktop`).
+//! Atalho opcional no desktop do sistema.
 //!
 //! O destino é `steam://rungameid/<appid_nao_assinado>`: abrir pelo Steam preserva overlay e
 //! contagem de horas e não depende do caminho do executável.
 //!
-//! A pasta vem de `$XDG_DESKTOP_DIR` (quando exportado) ou de `~/.config/user-dirs.dirs`, que é a
-//! fonte que o próprio ambiente usa — nela o diretório costuma ser localizado
-//! (`~/Área de trabalho`, `~/Escritorio`, …) e **não** necessariamente `~/Desktop`. O nome do
-//! arquivo é derivado do nome exibido, sem sobrescrever nada: colisão vira `Nome (2).desktop`.
+//! No Linux o arquivo é um `.desktop`; a pasta vem de `$XDG_DESKTOP_DIR` (quando exportado) ou de
+//! `~/.config/user-dirs.dirs`, que é a fonte que o próprio ambiente usa — nela o diretório costuma
+//! ser localizado (`~/Área de trabalho`, `~/Escritorio`, …) e **não** necessariamente `~/Desktop`.
+//!
+//! No Windows o arquivo é um Internet Shortcut (`.url`); a pasta vem do registro
+//! (`User Shell Folders\Desktop`, que cobre OneDrive/redirecionamentos) ou de
+//! `%USERPROFILE%\Desktop`. O `.lnk` nativo fica para depois: o `.url` já abre a URI pelo Steam e
+//! não exige crate extra.
+//!
+//! Nos dois casos o nome do arquivo é derivado do nome exibido, sem sobrescrever nada: colisão vira
+//! `Nome (2).ext`.
 //!
 //! Nada aqui é essencial: o chamador trata erro como aviso e a entrada na biblioteca continua
 //! valendo (ver `01-escopo.md`).
@@ -19,13 +26,22 @@ use std::{
 
 use crate::{Error, Result};
 
-/// Limite de caracteres no nome do arquivo, para não estourar `ENAMETOOLONG`.
+/// Limite de caracteres no nome do arquivo, para não estourar `ENAMETOOLONG`/`MAX_PATH`.
 const MAX_STEM_CHARS: usize = 80;
 /// Quantas variações de nome são tentadas antes de desistir.
 const MAX_COLLISION_TRIES: u32 = 99;
+#[cfg(not(windows))]
 const USER_DIRS_PATH: &str = ".config/user-dirs.dirs";
 
-/// Programa usado na linha `Exec` para entregar a URI ao Steam.
+/// Caracteres inválidos no Windows (`< > : " / \ | ? *` e controles) viram `-`.
+#[cfg(windows)]
+const EXTRA_INVALID_CHARS: &[char] = &['<', '>', ':', '"', '|', '?', '*'];
+#[cfg(not(windows))]
+const EXTRA_INVALID_CHARS: &[char] = &[];
+
+/// Programa usado na linha `Exec` do `.desktop` para entregar a URI ao Steam.
+///
+/// No Windows o `.url` aponta direto para a URI e o campo fica como [`Launcher::Uri`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Launcher {
     /// `steam "steam://rungameid/…"` — preferido quando o Steam está no `PATH`.
@@ -59,6 +75,7 @@ pub struct DesktopEnv {
 }
 
 impl DesktopEnv {
+    #[cfg(not(windows))]
     pub fn from_system() -> Self {
         let home = env::var_os("HOME").map(PathBuf::from);
         let desktop_from_env = env::var_os("XDG_DESKTOP_DIR").map(PathBuf::from);
@@ -74,6 +91,18 @@ impl DesktopEnv {
         }
     }
 
+    #[cfg(windows)]
+    pub fn from_system() -> Self {
+        Self {
+            home: env::var_os("USERPROFILE").map(PathBuf::from),
+            desktop_from_env: windows_desktop_dir(),
+            user_dirs: None,
+            has_steam: false,
+            has_xdg_open: false,
+        }
+    }
+
+    #[cfg(not(windows))]
     pub fn launcher(&self) -> Launcher {
         if self.has_steam {
             Launcher::Steam
@@ -82,6 +111,11 @@ impl DesktopEnv {
         } else {
             Launcher::Uri
         }
+    }
+
+    #[cfg(windows)]
+    pub fn launcher(&self) -> Launcher {
+        Launcher::Uri
     }
 }
 
@@ -93,7 +127,7 @@ pub struct DesktopShortcut {
     pub launcher: Launcher,
 }
 
-/// Cria o `.desktop` com nome livre a partir de `name`.
+/// Cria o atalho com nome livre a partir de `name`.
 pub fn create(
     env: &DesktopEnv,
     name: &str,
@@ -102,20 +136,57 @@ pub fn create(
 ) -> Result<DesktopShortcut> {
     let dir = desktop_dir(env)?;
     let stem = sanitize_file_name(name);
-    let path = unique_path(&dir, &stem)?;
-    let launcher = env.launcher();
-    write_executable(&path, &entry_contents(name, appid, icon, launcher))?;
-    Ok(DesktopShortcut {
-        path,
-        dir,
-        launcher,
-    })
+
+    #[cfg(windows)]
+    {
+        let path = unique_path(&dir, &stem, "url")?;
+        write_text(&path, &url_contents(appid, icon))?;
+        Ok(DesktopShortcut {
+            path,
+            dir,
+            launcher: Launcher::Uri,
+        })
+    }
+
+    #[cfg(not(windows))]
+    {
+        let path = unique_path(&dir, &stem, "desktop")?;
+        let launcher = env.launcher();
+        write_text(&path, &entry_contents(name, appid, icon, launcher))?;
+        Ok(DesktopShortcut {
+            path,
+            dir,
+            launcher,
+        })
+    }
 }
 
-/// Resolve a pasta do desktop e garante que ela exista.
+/// Pasta do desktop no Windows e garantia de que ela exista.
+///
+/// O registro já foi lido em [`DesktopEnv::from_system`]; aqui só se escolhe entre ele e
+/// `%USERPROFILE%\Desktop`.
+#[cfg(windows)]
+pub fn desktop_dir(env: &DesktopEnv) -> Result<PathBuf> {
+    let dir = env
+        .desktop_from_env
+        .clone()
+        .or_else(|| env.home.as_ref().map(|home| home.join("Desktop")))
+        .ok_or_else(|| Error::DesktopUnknown {
+            reason: "USERPROFILE não está definido e a pasta Desktop não pôde ser resolvida".into(),
+        })?;
+
+    fs::create_dir_all(&dir).map_err(|source| Error::CreateDir {
+        path: dir.clone(),
+        source,
+    })?;
+    Ok(dir)
+}
+
+/// Pasta do desktop no Linux e garantia de que ela exista.
 ///
 /// Ordem: `XDG_DESKTOP_DIR` do ambiente → `user-dirs.dirs` → `~/Desktop` (se existir) →
 /// `~/Área de Trabalho` / `~/Área de trabalho` (se existirem) → `~/Desktop` (criado).
+#[cfg(not(windows))]
 pub fn desktop_dir(env: &DesktopEnv) -> Result<PathBuf> {
     let mut chosen = None;
 
@@ -155,10 +226,56 @@ pub fn desktop_dir(env: &DesktopEnv) -> Result<PathBuf> {
     Ok(dir)
 }
 
+/// Pasta do desktop vinda do registro do Windows, com variáveis de ambiente expandidas.
+///
+/// `User Shell Folders\Desktop` é o valor que o Explorer usa; quando o perfil é redirecionado
+/// (OneDrive, por exemplo) ele aponta para fora de `%USERPROFILE%`. O valor pode ser REG_EXPAND_SZ,
+/// então `%USERPROFILE%` é expandido aqui.
+#[cfg(windows)]
+fn windows_desktop_dir() -> Option<PathBuf> {
+    use winreg::{RegKey, enums::HKEY_CURRENT_USER};
+
+    let key = RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders")
+        .ok()?;
+    let value: String = key.get_value("Desktop").ok()?;
+    let path = PathBuf::from(expand_env_vars(&value));
+    path.is_absolute().then_some(path)
+}
+
+/// Expande `%VAR%` no valor do registro, preservando o texto original quando a variável não existe.
+#[cfg(windows)]
+fn expand_env_vars(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut rest = value;
+
+    while let Some(start) = rest.find('%') {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        let Some(end) = after.find('%') else {
+            out.push_str(&rest[start..]);
+            return out;
+        };
+        let name = &after[..end];
+        match env::var(name) {
+            Ok(replacement) => out.push_str(&replacement),
+            Err(_) => {
+                out.push('%');
+                out.push_str(name);
+                out.push('%');
+            }
+        }
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
 /// Lê `XDG_DESKTOP_DIR` de `user-dirs.dirs`, aceitando `"$HOME/x"` e `"/absoluto"`.
 ///
 /// O formato é o documentado no topo do próprio arquivo; qualquer outra forma é ignorada em vez
 /// de adivinhada.
+#[cfg(not(windows))]
 fn parse_user_dirs(text: &str, home: &Path) -> Option<PathBuf> {
     for line in text.lines() {
         let line = line.trim();
@@ -192,13 +309,14 @@ fn parse_user_dirs(text: &str, home: &Path) -> Option<PathBuf> {
 
 /// Nome de arquivo seguro, derivado do nome exibido.
 ///
-/// Separadores de caminho e caracteres de controle viram `-`; espaços e acentos são mantidos
-/// porque o sistema de arquivos e o desktop os aceitam.
+/// Separadores de caminho e caracteres de controle viram `-`; no Windows os caracteres proibidos
+/// (`<>:"|?*`) também. Espaços e acentos são mantidos. Nomes de dispositivo reservados
+/// (`CON`, `NUL`, `COM1`, …) recebem um `_` na frente.
 pub fn sanitize_file_name(name: &str) -> String {
     let cleaned: String = name
         .chars()
         .map(|c| {
-            if c.is_control() || c == '/' || c == '\\' {
+            if c.is_control() || c == '/' || c == '\\' || EXTRA_INVALID_CHARS.contains(&c) {
                 '-'
             } else {
                 c
@@ -208,32 +326,69 @@ pub fn sanitize_file_name(name: &str) -> String {
     let cleaned = cleaned.trim().trim_end_matches(['.', ' ']);
     let stem: String = cleaned.chars().take(MAX_STEM_CHARS).collect();
     let stem = stem.trim_end_matches(['.', ' ']).to_owned();
-    if stem.is_empty() {
+    let stem = if stem.is_empty() {
         "Jogo".to_owned()
     } else {
         stem
-    }
+    };
+    avoid_reserved_name(stem)
+}
+
+#[cfg(windows)]
+fn avoid_reserved_name(stem: String) -> String {
+    let upper = stem.to_ascii_uppercase();
+    let reserved = matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || numbered_device(&upper, "COM")
+        || numbered_device(&upper, "LPT");
+    if reserved { format!("_{stem}") } else { stem }
+}
+
+#[cfg(windows)]
+fn numbered_device(name: &str, prefix: &str) -> bool {
+    name.strip_prefix(prefix)
+        .is_some_and(|rest| matches!(rest, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"))
+}
+
+#[cfg(not(windows))]
+fn avoid_reserved_name(stem: String) -> String {
+    stem
 }
 
 /// Primeiro nome livre em `dir`, sem sobrescrever arquivo existente.
-fn unique_path(dir: &Path, stem: &str) -> Result<PathBuf> {
+fn unique_path(dir: &Path, stem: &str, extension: &str) -> Result<PathBuf> {
     for attempt in 1..=MAX_COLLISION_TRIES {
         let candidate = if attempt == 1 {
-            dir.join(format!("{stem}.desktop"))
+            dir.join(format!("{stem}.{extension}"))
         } else {
-            dir.join(format!("{stem} ({attempt}).desktop"))
+            dir.join(format!("{stem} ({attempt}).{extension}"))
         };
         if !candidate.exists() {
             return Ok(candidate);
         }
     }
     Err(Error::Write {
-        path: dir.join(format!("{stem}.desktop")),
+        path: dir.join(format!("{stem}.{extension}")),
         source: io::Error::new(
             io::ErrorKind::AlreadyExists,
             "já existem 99 atalhos com esse nome",
         ),
     })
+}
+
+/// Conteúdo de um Internet Shortcut (`.url`).
+///
+/// Só inclui `IconFile` quando o arquivo pode fornecer um ícone ao Windows (`.ico`, `.exe` ou
+/// `.dll`); JPEG/PNG da CDN da Steam não servem nesse campo.
+#[cfg(windows)]
+pub fn url_contents(appid: u32, icon: Option<&Path>) -> String {
+    let mut out = String::new();
+    out.push_str("[InternetShortcut]\r\n");
+    out.push_str(&format!("URL=steam://rungameid/{appid}\r\n"));
+    if let Some(icon) = icon {
+        out.push_str(&format!("IconFile={}\r\n", icon.display()));
+        out.push_str("IconIndex=0\r\n");
+    }
+    out
 }
 
 /// Conteúdo do `.desktop` (função pura para testes).
@@ -272,9 +427,14 @@ fn escape_value(value: &str) -> String {
     out
 }
 
-/// Escreve via `.tmp` + `rename`, com bit de execução (o desktop exige para confiar no arquivo).
-fn write_executable(path: &Path, contents: &str) -> Result<()> {
-    let tmp = path.with_extension("desktop.tmp");
+/// Escreve via `.tmp` + `rename`. No Unix, aplica `0o755` antes do `rename` (o desktop exige para
+/// confiar no arquivo); no Windows o bit não existe e a função não faz nada.
+fn write_text(path: &Path, contents: &str) -> Result<()> {
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("atalho");
+    let tmp = path.with_file_name(format!("{file_name}.tmp"));
     let write = || -> io::Result<()> {
         let mut file = fs::File::create(&tmp)?;
         file.write_all(contents.as_bytes())?;
@@ -303,6 +463,7 @@ fn set_executable(_path: &Path) -> io::Result<()> {
 }
 
 /// Executável encontrado no `PATH` (sem `which`, para não depender de processo externo).
+#[cfg(not(windows))]
 fn on_path(binary: &str) -> bool {
     let Some(path) = env::var_os("PATH") else {
         return false;
@@ -313,34 +474,43 @@ fn on_path(binary: &str) -> bool {
     })
 }
 
-/// Ícone que pode ser apontado no `.desktop`: só arquivos de imagem.
+/// Ícone que pode ser apontado no atalho.
 ///
-/// O campo `icon` do atalho pode apontar para o próprio executável; nesse caso o `.desktop` fica
-/// sem `Icon=` em vez de apontar para um binário.
+/// Linux: arquivos de imagem (`png/jpg/jpeg/webp/ico/svg`), porque o `.desktop` usa `Icon=`.
+/// Windows: `.ico`, `.exe` ou `.dll`, que são as fontes aceitas em `IconFile` de um `.url` — os
+/// JPEG/PNG da CDN da Steam não servem nesse campo.
 pub fn usable_icon(path: &str) -> Option<&Path> {
     let path = Path::new(path);
     let extension = path
         .extension()
         .and_then(|value| value.to_str())
         .map(str::to_ascii_lowercase)?;
-    matches!(
+
+    #[cfg(windows)]
+    let usable = matches!(extension.as_str(), "ico" | "exe" | "dll");
+    #[cfg(not(windows))]
+    let usable = matches!(
         extension.as_str(),
         "png" | "jpg" | "jpeg" | "webp" | "ico" | "svg"
-    )
-    .then_some(path)
+    );
+
+    usable.then_some(path)
 }
 
 #[cfg(test)]
 mod tests {
+    #[cfg(not(windows))]
     use std::process::Command;
 
     use super::*;
 
+    #[cfg(not(windows))]
     const USER_DIRS: &str = r#"# escrito por xdg-user-dirs-update
 XDG_DESKTOP_DIR="$HOME/Área de trabalho"
 XDG_DOWNLOAD_DIR="$HOME/Downloads"
 "#;
 
+    #[cfg(not(windows))]
     fn env_with_temp() -> (tempfile::TempDir, DesktopEnv) {
         let temp = tempfile::tempdir().unwrap();
         let env = DesktopEnv {
@@ -353,6 +523,7 @@ XDG_DOWNLOAD_DIR="$HOME/Downloads"
         (temp, env)
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn user_dirs_localizado_tem_precedencia_sobre_desktop() {
         let (temp, env) = env_with_temp();
@@ -363,6 +534,7 @@ XDG_DOWNLOAD_DIR="$HOME/Downloads"
         assert!(dir.is_dir(), "a pasta é criada quando não existe");
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn variavel_de_ambiente_vence_o_arquivo() {
         let (temp, mut env) = env_with_temp();
@@ -371,6 +543,7 @@ XDG_DOWNLOAD_DIR="$HOME/Downloads"
         assert_eq!(desktop_dir(&env).unwrap(), temp.path().join("Meu Desktop"));
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn sem_configuracao_usa_desktop_ou_nome_localizado_existente() {
         let (temp, mut env) = env_with_temp();
@@ -389,6 +562,7 @@ XDG_DOWNLOAD_DIR="$HOME/Downloads"
         );
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn sem_home_e_sem_configuracao_vira_erro_acionavel() {
         let env = DesktopEnv::default();
@@ -397,6 +571,7 @@ XDG_DOWNLOAD_DIR="$HOME/Downloads"
         assert!(error.contains("HOME"), "erro: {error}");
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn user_dirs_aceita_caminho_absoluto_e_ignora_outras_chaves() {
         let text = "XDG_DOWNLOAD_DIR=\"$HOME/Downloads\"\nXDG_DESKTOP_DIR=\"/mnt/desk\"\n";
@@ -418,6 +593,7 @@ XDG_DOWNLOAD_DIR="$HOME/Downloads"
         );
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn exec_usa_steam_quando_disponivel_e_cai_para_alternativas() {
         assert_eq!(
@@ -452,6 +628,7 @@ XDG_DOWNLOAD_DIR="$HOME/Downloads"
         assert_eq!(sanitize_file_name(&long).chars().count(), MAX_STEM_CHARS);
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn conteudo_tem_os_campos_obrigatorios_e_escapa_valores() {
         let content = entry_contents("Jogo \"X\"", 123, None, Launcher::Steam);
@@ -467,6 +644,7 @@ XDG_DOWNLOAD_DIR="$HOME/Downloads"
         assert_eq!(escape_value("a\tb"), "a\\tb");
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn icone_so_entra_quando_e_imagem() {
         let icon = Path::new("/steam/grid/3937701392_icon.jpg");
@@ -480,6 +658,7 @@ XDG_DOWNLOAD_DIR="$HOME/Downloads"
         assert_eq!(usable_icon("/sem/extensao"), None);
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn colisao_gera_sufixo_e_nunca_sobrescreve() {
         let (_temp, env) = env_with_temp();
@@ -509,6 +688,7 @@ XDG_DOWNLOAD_DIR="$HOME/Downloads"
         );
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn arquivo_e_gravado_como_executavel_e_sem_temporario() {
         let (_temp, env) = env_with_temp();
@@ -531,6 +711,7 @@ XDG_DOWNLOAD_DIR="$HOME/Downloads"
         assert!(leftovers.is_empty(), "temporários: {leftovers:?}");
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn entrada_passa_no_desktop_file_validate_quando_disponivel() {
         let (_temp, env) = env_with_temp();
@@ -550,5 +731,91 @@ XDG_DOWNLOAD_DIR="$HOME/Downloads"
                 eprintln!("desktop-file-validate indisponível, teste não aplicado: {error}")
             }
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn url_tem_url_e_icone_aceito() {
+        let content = url_contents(42, Some(Path::new(r"C:\jogos\jogo.exe")));
+        assert_eq!(
+            content,
+            "[InternetShortcut]\r\nURL=steam://rungameid/42\r\nIconFile=C:\\jogos\\jogo.exe\r\nIconIndex=0\r\n"
+        );
+
+        let no_icon = url_contents(42, None);
+        assert!(no_icon.contains("URL=steam://rungameid/42\r\n"));
+        assert!(!no_icon.contains("IconFile"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn icone_do_url_aceita_ico_exe_dll_e_rejeita_jpeg() {
+        assert_eq!(
+            usable_icon(r"C:\grid\1_icon.jpg"),
+            None,
+            "JPEG da Steam não serve como IconFile"
+        );
+        assert_eq!(
+            usable_icon(r"C:\grid\1_icon.ico"),
+            Some(Path::new(r"C:\grid\1_icon.ico"))
+        );
+        assert_eq!(
+            usable_icon(r"C:\jogos\jogo.exe"),
+            Some(Path::new(r"C:\jogos\jogo.exe"))
+        );
+        assert_eq!(usable_icon(r"C:\sem\extensao"), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn desktop_dir_usa_home_desktop_quando_registro_falta() {
+        let temp = tempfile::tempdir().unwrap();
+        let env = DesktopEnv {
+            home: Some(temp.path().to_path_buf()),
+            ..DesktopEnv::default()
+        };
+
+        let dir = desktop_dir(&env).unwrap();
+        assert_eq!(dir, temp.path().join("Desktop"));
+        assert!(dir.is_dir(), "a pasta é criada quando não existe");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn cria_url_com_colisao_sem_sobrescrever() {
+        let temp = tempfile::tempdir().unwrap();
+        let env = DesktopEnv {
+            home: Some(temp.path().to_path_buf()),
+            desktop_from_env: Some(temp.path().join("Desktop")),
+            ..DesktopEnv::default()
+        };
+        let icon = Path::new(r"C:\jogos\jogo.exe");
+
+        let first = create(&env, "Meu Jogo", 10, Some(icon)).unwrap();
+        assert_eq!(
+            first.path.file_name().unwrap().to_str().unwrap(),
+            "Meu Jogo.url"
+        );
+        assert_eq!(first.launcher, Launcher::Uri);
+        assert!(
+            fs::read_to_string(&first.path)
+                .unwrap()
+                .contains("IconFile=C:\\jogos\\jogo.exe\r\n")
+        );
+
+        let second = create(&env, "Meu Jogo", 10, Some(icon)).unwrap();
+        assert_eq!(
+            second.path.file_name().unwrap().to_str().unwrap(),
+            "Meu Jogo (2).url"
+        );
+        assert!(first.path.is_file(), "o primeiro arquivo não é tocado");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn nome_reservado_e_caractere_invalido_sao_tratados() {
+        assert_eq!(sanitize_file_name("CON"), "_CON");
+        assert_eq!(sanitize_file_name("com1"), "_com1");
+        assert_eq!(sanitize_file_name("Jogo: X"), "Jogo- X");
     }
 }

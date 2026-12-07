@@ -1,0 +1,80 @@
+name: Build Windows artifacts
+
+# Manual: Actions → Build Windows artifacts → Run workflow.
+# Este workflow NÃO publica release; ele gera os artefatos e deixa para download.
+# A publicação no menu Releases é feita manualmente pelo autor.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    name: Windows (NSIS, MSI)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> target"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      # A versão sai dos manifests (não há tag): tauri.conf.json e Cargo.toml precisam concordar.
+      - name: Conferir versão dos manifests
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          cargo_version=$(node -e "const fs=require('fs');const t=fs.readFileSync('Cargo.toml','utf8');const m=t.match(/\[workspace\.package\][\s\S]*?^version = \"([^\"]+)\"/m);if(!m){console.error('versão do workspace não encontrada');process.exit(1)};console.log(m[1])")
+          if [ "$version" != "$cargo_version" ]; then
+            echo "::error::tauri.conf.json ($version) e Cargo.toml ($cargo_version) divergem"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Build (NSIS + MSI)
+        run: npm run tauri -- build --bundles nsis,msi
+
+      - name: Reunir artefatos
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force artifacts | Out-Null
+          Copy-Item src-tauri/target/release/bundle/nsis/*.exe artifacts/
+          Copy-Item src-tauri/target/release/bundle/msi/*.msi artifacts/
+          Get-ChildItem artifacts | Sort-Object Name | ForEach-Object {
+            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
+            "$hash  $($_.Name)"
+          } | Set-Content artifacts/SHA256SUMS
+          Get-ChildItem artifacts | Format-Table Name, Length
+
+      - name: Resumo
+        shell: pwsh
+        run: |
+          @"
+          ## OffShelf ${{ steps.version.outputs.version }} — Windows
+
+          Baixe o artefato **offshelf-windows-${{ steps.version.outputs.version }}** abaixo e anexe
+          os arquivos (exceto SHA256SUMS, opcional) na release criada manualmente.
+
+          O `.exe` é o instalador NSIS e o `.msi` o instalador MSI.
+          "@ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: offshelf-windows-${{ steps.version.outputs.version }}
+          path: artifacts/
+          if-no-files-found: error
+          retention-days: 30

@@ -129,7 +129,8 @@ pub struct AddShortcutResultDto {
     pub icon_source: String,
     /// Caminho gravado no campo `icon` do atalho, quando existe.
     pub icon_path: Option<String>,
-    /// Caminho do `.desktop` criado na Área de Trabalho, quando pedido e bem-sucedido.
+    /// Caminho do atalho criado na Área de Trabalho (`.desktop` no Linux, `.url` no Windows),
+    /// quando pedido e bem-sucedido.
     pub desktop_path: Option<String>,
 }
 
@@ -502,10 +503,12 @@ fn add_shortcut_blocking(
     // Atalho opcional na Área de Trabalho. Erro aqui é aviso: a entrada na biblioteca já existe.
     let mut desktop_path = None;
     if input.create_desktop_shortcut {
-        let icon = match icon_source.as_str() {
-            "steam" | "preserved" => icon_path.as_deref().and_then(desktop::usable_icon),
-            _ => None,
-        };
+        // Linux: só imagem serve para `Icon=`. Windows: `.ico`/`.exe`/`.dll` servem para
+        // `IconFile`; o JPEG da Steam não, então cai para o ícone do próprio executável.
+        let icon = icon_path
+            .as_deref()
+            .and_then(desktop::usable_icon)
+            .or_else(|| desktop::usable_icon(entry.exe_path()));
         match desktop::create(
             &desktop::DesktopEnv::from_system(),
             &entry.app_name,

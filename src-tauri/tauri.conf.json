@@ -32,7 +32,6 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["deb", "appimage"],
     "category": "Game",
     "shortDescription": "Adiciona jogos não-Steam à biblioteca do Steam com as artes oficiais",
     "longDescription": "O OffShelf busca o jogo na loja da Steam, mostra as artes (capa larga, capa, hero e logo) e grava o atalho no shortcuts.vdf e os arquivos em config/grid/, com backup, escrita atômica e validação. Também aplica o ícone do atalho e, opcionalmente, cria um atalho na Área de Trabalho.",

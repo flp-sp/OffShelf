@@ -17,6 +17,7 @@ use crate::{
 pub enum InstallKind {
     Native,
     Flatpak,
+    Windows,
 }
 
 impl InstallKind {
@@ -24,6 +25,7 @@ impl InstallKind {
         match self {
             InstallKind::Native => "nativo",
             InstallKind::Flatpak => "flatpak",
+            InstallKind::Windows => "windows",
         }
     }
 }
@@ -250,17 +252,27 @@ pub struct SteamUser {
 
 /// Procura a instalação do Steam nos caminhos conhecidos.
 ///
-/// A ordem importa: nativo antes de Flatpak, e o primeiro caminho válido vence.
+/// A ordem importa: no Linux, nativo antes de Flatpak; no Windows, o registro antes dos
+/// diretórios padrão. O primeiro caminho válido vence.
 pub fn detect() -> Result<SteamInstall> {
-    let home = home_dir();
-    let xdg_data_home = env::var_os("XDG_DATA_HOME").map(PathBuf::from);
-    detect_candidates(candidates(home.as_deref(), xdg_data_home.as_deref()))
+    #[cfg(windows)]
+    let list = windows_candidates_from_system();
+
+    #[cfg(not(windows))]
+    let list = {
+        let home = home_dir();
+        let xdg_data_home = env::var_os("XDG_DATA_HOME").map(PathBuf::from);
+        candidates(home.as_deref(), xdg_data_home.as_deref())
+    };
+
+    detect_candidates(list)
 }
 
 /// Candidatos em ordem de precedência, sem tocar no ambiente real.
 ///
 /// Separado de [`detect`] para permitir testar a ordem e o Flatpak simulado sem alterar
 /// variáveis de ambiente do processo (que são globais e quebram testes paralelos).
+#[cfg(not(windows))]
 fn candidates(home: Option<&Path>, xdg_data_home: Option<&Path>) -> Vec<(PathBuf, InstallKind)> {
     let mut candidates = Vec::new();
 
@@ -278,6 +290,60 @@ fn candidates(home: Option<&Path>, xdg_data_home: Option<&Path>) -> Vec<(PathBuf
     }
 
     candidates
+}
+
+/// Candidatos do Windows, também separados do ambiente para permitir teste em qualquer SO.
+///
+/// O registro vem primeiro porque reflete a pasta escolhida pelo usuário (inclusive fora de
+/// `Program Files`); `%ProgramFiles(x86)%` e `%ProgramFiles%` são os padrões.
+#[cfg(windows)]
+fn windows_candidates_from_system() -> Vec<(PathBuf, InstallKind)> {
+    let registry = registry_steam_path();
+    let program_files_x86 = env::var_os("ProgramFiles(x86)").map(PathBuf::from);
+    let program_files = env::var_os("ProgramFiles").map(PathBuf::from);
+    windows_candidates(
+        registry,
+        program_files_x86.as_deref(),
+        program_files.as_deref(),
+    )
+}
+
+#[cfg(any(windows, test))]
+fn windows_candidates(
+    registry: Option<PathBuf>,
+    program_files_x86: Option<&Path>,
+    program_files: Option<&Path>,
+) -> Vec<(PathBuf, InstallKind)> {
+    let mut candidates = Vec::new();
+
+    if let Some(path) = registry.filter(|path| !path.as_os_str().is_empty()) {
+        candidates.push((path, InstallKind::Windows));
+    }
+    for root in [program_files_x86, program_files].into_iter().flatten() {
+        candidates.push((root.join("Steam"), InstallKind::Windows));
+    }
+
+    candidates
+}
+
+/// Lê `SteamPath` (ou `InstallPath`) de `HKCU\Software\Valve\Steam`.
+#[cfg(windows)]
+fn registry_steam_path() -> Option<PathBuf> {
+    use winreg::{RegKey, enums::HKEY_CURRENT_USER};
+
+    let key = RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey(r"Software\Valve\Steam")
+        .ok()?;
+    for name in ["SteamPath", "InstallPath"] {
+        let Ok(value) = key.get_value::<String, _>(name) else {
+            continue;
+        };
+        let value = value.trim();
+        if !value.is_empty() {
+            return Some(PathBuf::from(value));
+        }
+    }
+    None
 }
 
 /// Primeiro candidato válido vence; devolve a lista pesquisada quando nenhum serve.
@@ -299,6 +365,7 @@ fn detect_candidates(candidates: Vec<(PathBuf, InstallKind)>) -> Result<SteamIns
     })
 }
 
+#[cfg(not(windows))]
 fn home_dir() -> Option<PathBuf> {
     env::var_os("HOME").map(PathBuf::from)
 }
@@ -309,7 +376,25 @@ fn is_valid_root(root: &Path) -> bool {
 }
 
 fn normalize(path: &Path) -> PathBuf {
-    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+    strip_verbatim(path.canonicalize().unwrap_or_else(|_| path.to_path_buf()))
+}
+
+/// Remove o prefixo verbatim (`\\?\`) que `canonicalize` acrescenta no Windows.
+///
+/// Sem isso, o mesmo arquivo teria duas representações (`\\?\C:\…` quando canonicalizado e
+/// `C:\…` no fallback), quebrando a deduplicação. Em outros sistemas devolve o caminho intacto.
+pub(crate) fn strip_verbatim(path: PathBuf) -> PathBuf {
+    #[cfg(windows)]
+    {
+        let text = path.as_os_str().to_string_lossy();
+        if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+            return PathBuf::from(format!(r"\\{rest}"));
+        }
+        if let Some(rest) = text.strip_prefix(r"\\?\") {
+            return PathBuf::from(rest);
+        }
+    }
+    path
 }
 
 fn field_str(object: &Object, key: &str) -> Option<String> {
@@ -332,6 +417,7 @@ mod tests {
         fs::create_dir_all(root.join("userdata")).unwrap();
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn candidatos_ficam_em_ordem_de_precedencia() {
         let home = Path::new("/home/teste");
@@ -351,6 +437,7 @@ mod tests {
         assert_eq!(list[0].1, InstallKind::Native);
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn detecta_flatpak_simulado_quando_nao_ha_nativo() {
         let temp = tempfile::tempdir().unwrap();
@@ -364,6 +451,7 @@ mod tests {
         assert_eq!(install.root(), flatpak.canonicalize().unwrap());
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn nativo_tem_precedencia_sobre_flatpak() {
         let temp = tempfile::tempdir().unwrap();
@@ -380,6 +468,7 @@ mod tests {
         assert_eq!(install.root(), native.canonicalize().unwrap());
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn sem_candidatos_validos_o_erro_lista_os_caminhos() {
         let temp = tempfile::tempdir().unwrap();
@@ -388,5 +477,80 @@ mod tests {
             .to_string();
         assert!(erro.contains("loginusers") || erro.contains("não encontrada"));
         assert!(erro.contains(".var/app/com.valvesoftware.Steam"));
+    }
+
+    #[test]
+    fn candidatos_windows_privilegiam_o_registro() {
+        let list = windows_candidates(
+            Some(PathBuf::from(r"C:\Steam")),
+            Some(Path::new(r"C:\Program Files (x86)")),
+            Some(Path::new(r"C:\Program Files")),
+        );
+
+        assert_eq!(list[0].0, PathBuf::from(r"C:\Steam"));
+        assert_eq!(list[0].1, InstallKind::Windows);
+        assert_eq!(
+            list[1].0,
+            Path::new(r"C:\Program Files (x86)").join("Steam")
+        );
+        assert_eq!(list[2].0, Path::new(r"C:\Program Files").join("Steam"));
+    }
+
+    #[test]
+    fn candidatos_windows_sem_registro_usam_program_files() {
+        let list = windows_candidates(
+            None,
+            Some(Path::new(r"C:\Program Files (x86)")),
+            Some(Path::new(r"C:\Program Files")),
+        );
+
+        assert_eq!(list.len(), 2);
+        assert_eq!(
+            list[0].0,
+            Path::new(r"C:\Program Files (x86)").join("Steam")
+        );
+        assert_eq!(list[1].0, Path::new(r"C:\Program Files").join("Steam"));
+
+        // Registro vazio não vira candidato.
+        let list = windows_candidates(
+            Some(PathBuf::new()),
+            Some(Path::new(r"C:\Program Files (x86)")),
+            None,
+        );
+        assert_eq!(list.len(), 1);
+    }
+
+    #[test]
+    fn primeiro_candidato_valido_vence() {
+        let temp = tempfile::tempdir().unwrap();
+        let missing = temp.path().join("inexistente");
+        let valid = temp.path().join("Steam");
+        fake_root(&valid);
+
+        let install = detect_candidates(vec![
+            (missing, InstallKind::Native),
+            (valid.clone(), InstallKind::Windows),
+        ])
+        .unwrap();
+
+        assert_eq!(install.kind(), InstallKind::Windows);
+        assert_eq!(install.root(), normalize(&valid));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn remove_prefixo_verbatim_do_windows() {
+        assert_eq!(
+            strip_verbatim(PathBuf::from(r"\\?\C:\Steam")),
+            PathBuf::from(r"C:\Steam")
+        );
+        assert_eq!(
+            strip_verbatim(PathBuf::from(r"\\?\UNC\servidor\share")),
+            PathBuf::from(r"\\servidor\share")
+        );
+        assert_eq!(
+            strip_verbatim(PathBuf::from(r"C:\Steam")),
+            PathBuf::from(r"C:\Steam")
+        );
     }
 }

@@ -3,9 +3,10 @@
 Adicione jogos que não estão na Steam à sua biblioteca do Steam — com capa larga, capa (portrait),
 hero, logo e ícone aplicados automaticamente, a partir do nome do jogo ou do AppID da Steam.
 
-> Status: **Linux jogável de ponta a ponta**. Etapas 0–5 implementadas (`SPECS/03-plano.md`):
-> leitura e escrita do `shortcuts.vdf`, artes, ícone, interface e atalho opcional no desktop.
-> Windows ainda não (Etapa 7).
+> Status: **Linux jogável de ponta a ponta**; **Windows implementado** (NSIS/MSI), com validação em
+> Windows 10/11 real ainda pendente. Etapas 0–6 concluídas e Etapa 7 implementada
+> (`SPECS/03-plano.md`): leitura e escrita do `shortcuts.vdf`, artes, ícone, interface, atalho
+> opcional no desktop (`.desktop`/`.url`) e empacotamento Linux/Windows.
 
 ## Sobre
 
@@ -41,7 +42,7 @@ Nada é recortado nem reescalado: as artes são gravadas como vêm da CDN.
 - [x] Fluxo para jogo sem correspondência na Steam (atalho sem artes)
 - [x] Atalho opcional na Área de Trabalho (desmarcado por padrão)
 - [x] Linux nativo (AppImage, `.deb`, `.tar.gz`)
-- [ ] Windows (NSIS/MSI) — Etapa 7
+- [x] Windows nativo (NSIS/MSI) — validação em Windows 10/11 real pendente
 - [ ] Flatpak/Steam Deck empacotado — hoje roda nativo no Desktop Mode
 
 ## Instalação
@@ -53,9 +54,13 @@ Baixe o artefato mais recente em [Releases](https://github.com/flp-sp/OffShelf/r
 | `OffShelf_<versão>_amd64.deb` | `sudo apt install ./OffShelf_<versão>_amd64.deb` |
 | `OffShelf_<versão>_amd64.AppImage` | `chmod +x` e executar (Ubuntu 22.04 precisa de `libfuse2`) |
 | `offshelf-<tag>-linux-x86_64.tar.gz` | binário solto: extraia e rode `./offshelf` |
+| `OffShelf_<versão>_x64-setup.exe` (Windows) | execute o instalador NSIS; se o SmartScreen avisar, use **Mais informações → Executar assim mesmo** |
+| `OffShelf_<versão>_x64_en-US.msi` (Windows) | instalador MSI para ambientes gerenciados |
 
-Requisitos de runtime (já resolvidos pelo `.deb`): `libwebkit2gtk-4.1-0` e `libgtk-3-0`.
-Os binários **não são assinados**.
+Requisitos de runtime no Linux (já resolvidos pelo `.deb`): `libwebkit2gtk-4.1-0` e
+`libgtk-3-0`. No Windows, o WebView2 é baixado pelo instalador quando ausente.
+Os binários **não são assinados** em nenhuma plataforma: no Windows isso faz o SmartScreen avisar
+na primeira execução.
 
 ## Uso
 
@@ -92,16 +97,20 @@ O projeto é guiado por especificação. Antes de escrever código, leia:
 npm install
 npm run tauri dev                       # app em modo desenvolvimento
 
-cargo test                              # core + CLI (95 testes)
+cargo test                              # core + CLI (98 testes)
 cargo clippy --all-targets -- -D warnings
 cargo fmt --check
 
 cd src-tauri && cargo clippy --all-targets -- -D warnings   # casca Tauri
 npm run check && npm run build          # svelte-check + build do frontend
+
+# Alvo Windows (compilação cruzada; os testes rodam sob Wine quando disponível)
+cargo clippy --target x86_64-pc-windows-gnu --all-targets -- -D warnings
+CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUNNER=wine cargo test --target x86_64-pc-windows-gnu --all-targets
 ```
 
 O `src-tauri` tem workspace próprio; por isso os comandos Rust da casca rodam de dentro dele.
-A CI (`.github/workflows/ci.yml`) repete esses passos em push/PR.
+A CI (`.github/workflows/ci.yml`) repete esses passos em push/PR, incluindo um job `core-windows`.
 
 Inspeção somente leitura da instalação real:
 
@@ -113,11 +122,12 @@ cargo run -p offshelf-cli -- dump --all-fields # com todos os campos e tipos de 
 ## Release
 
 Os artefatos Linux (AppImage, `.deb` e `.tar.gz`) são gerados pelo workflow manual
-**Actions → Build Linux artifacts → Run workflow**, que confere a versão de
-`src-tauri/tauri.conf.json` com a do `Cargo.toml` e sobe os arquivos como artefato do Actions.
-Baixe o zip do run e anexe os arquivos em **Releases → Draft a new release** com a tag
-`v<versão>` (ex.: `v0.1.0`). O workflow não publica sozinho, então criar a release pela interface
-não dispara outro build.
+**Actions → Build Linux artifacts → Run workflow**; os do Windows (NSIS e MSI) pelo
+**Actions → Build Windows artifacts → Run workflow**. Os dois conferem a versão de
+`src-tauri/tauri.conf.json` com a do `Cargo.toml` e sobem os arquivos como artefato do Actions.
+Baixe o zip de cada run e anexe os arquivos em **Releases → Draft a new release** com a tag
+`v<versão>` (ex.: `v0.1.0`). Os workflows não publicam sozinhos, então criar a release pela
+interface não dispara outro build.
 
 ## Limitações conhecidas
 
@@ -128,11 +138,13 @@ não dispara outro build.
 - O ícone usa o `community_icon` (JPEG 32×32) da Steam; se o cliente não o renderizar, o campo
   `icon` já cai para o ícone do executável quando não há ícone da Steam.
 - No GNOME, o atalho da Área de Trabalho pode pedir "Allow Launching" na primeira vez.
+- No Windows, o atalho opcional da Área de Trabalho é um `.url` e usa o ícone do executável
+  (o JPEG 32×32 da Steam não serve em `IconFile`).
 - macOS não é suportado.
 - No Steam Deck, use em **Desktop Mode**; em Game Mode o app funciona como atalho não-Steam, sem
   garantia de boa experiência.
-- Os binários de Windows não são assinados, então o SmartScreen vai exibir um aviso na primeira
-  execução.
+- Os binários de Windows não são assinados, então o SmartScreen exibe um aviso na primeira
+  execução; o fluxo `.url`/detecção em Windows 10/11 real ainda precisa ser confirmado.
 
 ## Aviso
 

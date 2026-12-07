@@ -9,12 +9,12 @@ Status: **decidido**.
 | Shell desktop | **Tauri v2** |
 | Core | **Rust** |
 | Frontend | **Svelte 5 + Vite + TypeScript** |
-| HTTP | `reqwest` (dentro do Rust) |
+| HTTP | `ureq` (dentro do Rust, com rustls) |
 | Imagens | crate `image` |
 | VDF binário | implementação própria (+ `crc32fast`) |
 | Fonte de dados | Steam Store API + CDN `shared.akamai.steamstatic.com` |
 | Empacotamento | AppImage, `.deb`, `.tar.gz` (Linux) / NSIS + MSI (Windows) |
-| CI | GitHub Actions: CI em push/PR + workflow manual que gera os artefatos Linux para download |
+| CI | GitHub Actions: CI em push/PR (Linux e Windows) + workflows manuais que geram os artefatos para download |
 | Alvos | Linux nativo, Flatpak/Steam Deck, Windows. **macOS fora do escopo.** |
 | Distribuição | Open source, releases no GitHub |
 
@@ -54,12 +54,15 @@ ainda assim não gravaria nada. O GitHub Pages fica reservado a landing page / R
 - `config/loginusers.vdf` contém `AutoLogin` e `timestamp` por conta.
 - `cargo 1.99.1`, `node v22.23.1`, `webkit2gtk-4.1` 2.54.3 presentes → Tauri roda sem instalação extra.
 - macOS descartado pelo usuário → CI não precisa de runner macOS.
+- Windows: alvo `x86_64-pc-windows-gnu` instalado e `wine` disponível nesta máquina, usados para
+  compilar e rodar a suíte do core; o build real (NSIS/MSI) roda no `windows-latest` do Actions.
 
 ## Consequências aceitas
 
 - **Sem chave de API**: só Steam Store API. Jogos fora do catálogo Steam não têm arte automática
   (o atalho é criado mesmo assim — ver `01-escopo.md`).
 - **Sem assinatura de código no Windows**: o SmartScreen vai avisar. Documentado no README.
-- **Ubuntu 24.04 no CI** (não 22.04): o webkit2gtk-4.1 já vem na imagem, evitando PPA.
+- **Ubuntu 22.04 no CI**: é a base do runner e a mesma dos pacotes Linux; o webkit2gtk-4.1 vem de
+  `libwebkit2gtk-4.1-dev`.
 - **Steam Deck**: suporte oficial em Desktop Mode; em Game Mode o app roda via atalho não-Steam,
   sem garantia de boa experiência.

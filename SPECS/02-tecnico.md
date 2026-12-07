@@ -28,17 +28,17 @@ Offshelf/
 │   │   │   ├── http.rs         # transporte GET (ureq + rustls), status sem virar erro
 │   │   │   ├── steam_api.rs    # storesearch / appdetails, cache e retry 429
 │   │   │   ├── assets.rs       # download e gravação das artes + ícone
-│   │   │   └── desktop.rs      # atalho opcional no desktop (.desktop)
+│   │   │   └── desktop.rs      # atalho opcional no desktop (.desktop/.url)
 │   │   └── tests/              # testes de integração + fixtures reais anonimizadas
 │   └── offshelf-cli/           # binário `offshelf` (inspeção, add-shortcut e artes)
 ├── src-tauri/                  # (Etapa 4) casca Tauri + commands
 ├── src/                        # (Etapa 4) frontend Svelte 5
-└── .github/workflows/          # (Etapa 6) build, test, release
+└── .github/workflows/          # (Etapa 6/7) CI, artefatos Linux e Windows (manuais)
 ```
 
 Motivo do `crates/offshelf-core` separado: a lógica crítica (VDF, appid, escrita) precisa ser
-testada por `cargo test` sem abrir janela, e reaproveitada pelo Windows na Etapa 7. O `src-tauri`
-entra só na Etapa 4 para não arrastar dependências de UI em todo `cargo test`.
+testada por `cargo test` sem abrir janela, e é reaproveitada pelo Windows sem duplicação. O
+`src-tauri` entra só na Etapa 4 para não arrastar dependências de UI em todo `cargo test`.
 
 ## Descobertas da Etapa 0
 
@@ -80,16 +80,20 @@ Detecção em ordem, primeira ocorrência válida vence:
 | Linux | `~/.local/share/Steam`, `~/.steam/steam` (symlink), `$XDG_DATA_HOME/Steam` |
 | Linux (Flatpak) | `~/.var/app/com.valvesoftware.Steam/.local/share/Steam` |
 | Linux (Steam Deck) | idem Flatpak; `/home/deck/...` |
-| Windows **[VALIDAR na Etapa 7]** | `%ProgramFiles(x86)%\Steam`, chave `HKCU\Software\Valve\Steam\SteamPath` |
-| Windows (biblioteca extra) **[VALIDAR]** | `libraryfolders.vdf` |
+| Windows | `HKCU\Software\Valve\Steam\SteamPath` (ou `InstallPath`), `%ProgramFiles(x86)%\Steam`, `%ProgramFiles%\Steam` |
+| Windows (biblioteca extra) | **não usado** — `libraryfolders.vdf` lista bibliotecas de jogos; o `shortcuts.vdf` fica no `userdata/` da instalação principal |
 
-Critério de validade: diretório existir **e** conter `config/loginusers.vdf`.
+No Windows o registro vem primeiro porque é a pasta que o próprio Steam escolheu (inclusive fora de
+`Program Files`, em outro disco). `libraryfolders.vdf` foi descartado: ele não influencia onde o
+`shortcuts.vdf` mora.
+
+Critério de validade: diretório existir **e** conter `config/loginusers.vdf` e `userdata/`.
 
 Interface Rust:
 
 ```rust
 pub struct SteamInstall { root: PathBuf, kind: InstallKind }
-pub enum InstallKind { Native, Flatpak } // Windows entra na Etapa 7
+pub enum InstallKind { Native, Flatpak, Windows }
 
 pub fn detect() -> Result<SteamInstall, Error>;
 impl SteamInstall {
@@ -237,9 +241,11 @@ Implementada em `library::add_or_update()`:
 
 ### Idempotência
 
-Chave de deduplicação (`library::exe_key`): caminho do `Exe` sem aspas, absoluto, com symlinks
-resolvidos quando o arquivo existe, separadores normalizados para `/`, sem `/` final e
-case-insensitive no Windows.
+Chave de deduplicação (`library::exe_key`): caminho do `Exe` sem aspas, absoluto (`Path::is_absolute`
+em vez de testar `/`), com symlinks resolvidos quando o arquivo existe, separadores normalizados
+para `/`, sem `/` final e case-insensitive no Windows. No Windows o prefixo verbatim `\\?\` que
+`canonicalize` devolve é removido, para o caminho canonicalizado e o fallback não gerarem chaves
+diferentes para o mesmo arquivo.
 
 Atalho já existente com o mesmo `Exe` → `Action::Updated`, mantendo o `appid` original (portanto as
 artes já baixadas) e os campos de configuração. A entrada nova só recebe `appid` gerado
@@ -260,10 +266,11 @@ criação: numa atualização, `StartDir` vazio no pedido preserva o valor exist
 
 ### Aviso de Steam aberto
 
-`library::steam_running()` varre `/proc` em Linux procurando `comm` igual a `steam`,
-`steamwebhelper` ou `steam.sh`. Serve **apenas para avisar** que é preciso reiniciar o cliente;
-a gravação acontece do mesmo jeito. Em outros sistemas a função devolve `false` até existir
-detecção específica (Windows, Etapa 7).
+`library::steam_running()` é específico por plataforma: no Linux varre `/proc` procurando `comm`
+igual a `steam`, `steamwebhelper` ou `steam.sh`; no Windows roda
+`tasklist /FI "IMAGENAME eq steam.exe" /NH` e procura `steam.exe` na saída. Serve **apenas para
+avisar** que é preciso reiniciar o cliente; a gravação acontece do mesmo jeito. Se o comando de
+detecção falhar, a função devolve `false` (sem falso positivo e sem erro).
 
 ### CLI `add-shortcut`
 
@@ -420,7 +427,10 @@ depende do caminho do executável.
 | Plataforma | Implementação |
 |---|---|
 | Linux | arquivo `.desktop` na pasta do desktop resolvida abaixo, `chmod +x`, `Type=Application` |
-| Windows | `InternetShortcut` (`.url`) ou `.lnk` via crate `windows` **[VALIDAR na Etapa 7]** |
+| Windows | Internet Shortcut (`.url`) na pasta do desktop resolvida abaixo; `IconFile` aponta para `.ico`/`.exe`/`.dll` |
+
+O `.lnk` nativo foi adiado: exigiria COM/crate `windows` e não acrescenta nada ao requisito de abrir
+`steam://rungameid/<appid>`. O `.url` é texto puro e o Explorer o entrega ao handler do esquema Steam.
 
 ### Pasta de destino (D11)
 
@@ -434,10 +444,13 @@ DESKTOP` confirma. Por isso a ordem é:
 3. `~/Desktop`, `~/Área de Trabalho` ou `~/Área de trabalho` — o primeiro que **existir**;
 4. `~/Desktop` (criado).
 
-A pasta escolhida é criada com `create_dir_all` quando falta. Sem `HOME` e sem configuração, o erro
-é acionável e vira aviso; nada mais da operação falha.
+No **Windows** a pasta vem de
+`HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders\Desktop`, o valor que o
+Explorer usa (cobre perfil redirecionado/OneDrive); `%VAR%` é expandido. Se o valor não existir ou
+não for absoluto, cai para `%USERPROFILE%\Desktop`. A pasta escolhida é criada com `create_dir_all`
+quando falta; sem `USERPROFILE`, o erro é acionável e vira aviso.
 
-### Conteúdo e lançador
+### Conteúdo e lançador (Linux)
 
 ```
 [Desktop Entry]
@@ -459,28 +472,48 @@ depois `xdg-open "steam://…"`, e só então a URI crua. O handler `x-scheme-ha
 `steam.desktop` aqui, o que confirma o esquema registrado.
 
 `Icon=` só aparece quando o ícone é um arquivo de imagem (`png/jpg/jpeg/webp/ico/svg`); o campo
-`icon` do atalho pode apontar para o próprio `.exe`, e um binário não serve como ícone.
+`icon` do atalho pode apontar para o próprio `.exe`, e um binário não serve como ícone no Linux.
+
+### Conteúdo (Windows)
+
+```
+[InternetShortcut]
+URL=steam://rungameid/<appid>
+IconFile=<.ico|.exe|.dll, quando existe>
+IconIndex=0
+```
+
+`IconFile` só entra quando o ícone é `.ico`, `.exe` ou `.dll`; o `community_icon` da Steam é JPEG
+32×32 e não serve nesse campo, então o atalho cai para o ícone do próprio executável. O campo `icon`
+do atalho continua apontando para o JPEG (ícone da biblioteca do Steam); são coisas separadas. As
+linhas usam CRLF.
 
 ### Regras
 
 - Nome do arquivo derivado do nome exibido, com `/`, `\` e caracteres de controle trocados por `-`,
-  limite de 80 caracteres e queda para `Jogo` se sobrar vazio.
-- **Nunca sobrescreve**: colisão vira `Nome (2).desktop`, `Nome (3).desktop`, … (até 99).
-- Escrita via `.tmp` + `rename`, com `0o755` aplicado antes do `rename` para o desktop confiar no
-  arquivo.
+  limite de 80 caracteres e queda para `Jogo` se sobrar vazio. No Windows os caracteres proibidos
+  (`<>:"|?*`) também viram `-` e nomes de dispositivo reservados (`CON`, `NUL`, `COM1`…) recebem `_`
+  na frente.
+- **Nunca sobrescreve**: colisão vira `Nome (2).desktop`/`Nome (2).url`, `Nome (3)…` (até 99).
+- Escrita via `.tmp` + `rename`; no Linux o `0o755` é aplicado antes do `rename` para o desktop
+  confiar no arquivo.
 - `[VALIDAR]` No GNOME o lançamento pode exigir "Allow Launching" (metadado `metadata::trusted` do
   GVFS). O OffShelf não executa `gio`; o teste foi feito em KDE, onde o bit de execução basta.
 - `[VALIDAR]` Em Flatpak/Steam Deck o sandbox precisa de permissão de escrita na pasta do desktop e
   `steam` pode não estar no `PATH` de dentro do sandbox; nesse caso o lançador cai para `xdg-open`
   ou para a URI crua. Nada disso foi testado em Flatpak ainda.
+- `[VALIDAR]` No Windows o `.url` abre a URI pelo handler do Steam e o `.exe` funciona como
+  `IconFile`; o comportamento precisa ser confirmado em Windows 10/11 real. O `.lnk` fica para uma
+  etapa futura, se necessário.
 - Nunca falhar a operação principal por causa disso: erro no atalho é reportado como aviso separado
   e a entrada na biblioteca permanece.
 
 ## Detecção de Steam em execução
 
-- Linux: procurar processo `steam` (ex.: `/proc/*/comm`).
-- Windows: `steam.exe` na lista de processos.
-- Efeito: apenas um aviso na UI ("reinicie o Steam para ver o jogo"). **Não** bloqueia a gravação.
+- Linux: `steam`, `steamwebhelper` ou `steam.sh` em `/proc/*/comm`.
+- Windows: `steam.exe`, via `tasklist /FI "IMAGENAME eq steam.exe" /NH`.
+- Efeito: apenas um aviso na UI ("reinicie o Steam para ver o jogo"). **Não** bloqueia a gravação;
+  falha do comando de detecção resulta em `false`.
 
 ## Modelo de erros do core
 
@@ -574,9 +607,11 @@ comandos acima geram o binário do app em `src-tauri/target/<perfil>/offshelf-ap
   `offshelf-app`), e é esse o `Exec` do `.desktop` instalado.
 - Versão única em `src-tauri/tauri.conf.json` e no `[workspace.package]` do `Cargo.toml`; o
   release confere as duas contra a tag.
-- Bundle: `targets = ["deb","appimage"]` (Linux), `category = "Game"`, `shortDescription`,
-  `longDescription`, `homepage` e `publisher` preenchidos; ícones de 32/128/256/512/1024 px mais
-  `icon.png`/`icon.ico`.
+- Bundle: alvos por plataforma em arquivos de override — `src-tauri/tauri.linux.conf.json`
+  (`["deb","appimage"]`) e `src-tauri/tauri.windows.conf.json` (`["nsis","msi"]`); a base
+  `tauri.conf.json` não declara `targets`, então cada build usa o override do SO. `category = "Game"`,
+  `shortDescription`, `longDescription`, `homepage` e `publisher` preenchidos; ícones de
+  32/128/256/512/1024 px mais `icon.png`/`icon.ico`.
 - Licença `GPL-2.0-only` nos manifests e em `LICENSE` (não é assumida no release: o texto já está
   versionado).
 
@@ -594,6 +629,19 @@ O `.deb` é o formato de instalação recomendado; o AppImage serve para teste s
 O `.desktop` do pacote herda do `tauri.conf.json`: `Categories=Game;`, `Icon=offshelf-app`,
 `Exec=offshelf-app` e `StartupWMClass=offshelf-app`.
 
+### Pacotes Windows
+
+| Artefato | Nome gerado | Observações |
+|---|---|---|
+| NSIS | `OffShelf_<versão>_x64-setup.exe` | instalador por usuário; WebView2 é baixado pelo instalador quando ausente |
+| MSI | `OffShelf_<versão>_x64_en-US.msi` | instalador WiX para ambientes gerenciados |
+
+Os dois são gerados no `windows-latest` a partir de `tauri.windows.conf.json`. **Nenhum binário é
+assinado**; como o executável não tem assinatura de código, o Windows SmartScreen pode exibir
+"Windows protegeu o seu PC" na primeira execução. O README explica como prosseguir
+("Mais informações" → "Executar assim mesmo") e registra a limitação. Assinatura de código não
+está no escopo do v1.
+
 ### CI
 
 `.github/workflows/ci.yml` roda em `push` para `main`, `pull_request` e `workflow_dispatch`, com
@@ -601,11 +649,13 @@ cache de Cargo e `npm`:
 
 - **core**: `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`,
   `cargo test --all-targets`.
+- **core-windows**: o mesmo core em `windows-latest` (fmt, clippy e testes), para exercitar de fato
+  os ramos `#[cfg(windows)]` da descoberta do Steam, da deduplicação e do atalho `.url`.
 - **frontend**: `npm ci`, `npm run check`, `npm run build`.
 - **app**: instala `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, `librsvg2-dev`, `patchelf`; roda
   `cargo fmt --check` e `cargo clippy --all-targets -- -D warnings` dentro de `src-tauri`.
 
-### Geração dos artefatos (build manual no Actions)
+### Geração dos artefatos Linux (build manual no Actions)
 
 `.github/workflows/build-linux.yml` é **manual** (`workflow_dispatch`): o botão **Run workflow**
 gera os pacotes e os disponibiliza para download. Ele **não** publica release — a publicação no
@@ -627,15 +677,32 @@ há tag envolvida; a versão sai dos manifests.
 Optou-se por passos manuais em vez de `tauri-action` porque o `.tar.gz` não sai do bundle do Tauri;
 o workflow já tem os artefatos no disco para montá-lo.
 
+### Geração dos artefatos Windows (build manual no Actions)
+
+`.github/workflows/build-windows.yml` segue o mesmo modelo: **manual** (`workflow_dispatch`),
+`windows-latest`, sem publicar release. Passos:
+
+1. Node 22, `npm ci` e cache de Cargo para `src-tauri`.
+2. **Confere a versão** do `tauri.conf.json` contra o `[workspace.package]` do `Cargo.toml` (mesmo
+   critério do workflow Linux; divergência aborta).
+3. `npm run tauri -- build --bundles nsis,msi` (perfil release). O override
+   `tauri.windows.conf.json` também declara os alvos, então o build local é equivalente.
+4. Reúne `.exe` (NSIS) e `.msi` em `artifacts/` e gera `SHA256SUMS`.
+5. Sobe o artefato `offshelf-windows-<versão>` (`actions/upload-artifact@v4`, retenção de 30 dias).
+
+Como no Linux, não há tag envolvida: a versão sai dos manifests e o upload do artefato é manual.
+
 ### Publicando um release (manual)
 
 1. Commitar e empurrar o código em `main`.
-2. **Actions → Build Linux artifacts → Run workflow** (branch `main`).
-3. Abrir o run concluído e baixar o artefato **offshelf-linux-<versão>**.
+2. **Actions → Build Linux artifacts → Run workflow** (branch `main`); se a release também tiver
+   Windows, rodar **Build Windows artifacts** do mesmo commit.
+3. Abrir cada run concluído e baixar os artefatos **offshelf-linux-<versão>** e/ou
+   **offshelf-windows-<versão>**.
 4. **Releases → Draft a new release**, tag `v<versão>` (ex.: `v0.1.0`), alvo `main`.
-5. Anexar o `.AppImage`, o `.deb` e o `.tar.gz` do zip (e, se quiser, o `SHA256SUMS`) e publicar.
+5. Anexar os arquivos de cada zip (e, se quiser, os `SHA256SUMS`) e publicar.
 
-Como o workflow não escuta `push` de tag, criar a release pela interface **não** dispara outro
+Como os workflows não escutam `push` de tag, criar a release pela interface **não** dispara outro
 build. A tag pode ser criada junto com a release no próprio menu.
 
 Conferir os checksums depois do upload:
@@ -652,4 +719,7 @@ sha256sum -c SHA256SUMS
   dependência.
 - `Flatpak` e `Steam Deck` (Game Mode) **não** têm pacote próprio nesta etapa; o app roda nativo no
   Desktop Mode. Empacotamento Flatpak é trabalho futuro.
-- Windows (NSIS/MSI) é a Etapa 7 e reusa o mesmo core.
+- Windows (NSIS/MSI) reusa o mesmo core; o atalho de desktop é um `.url` (não `.lnk`) e não há
+  assinatura de código, então o SmartScreen pode avisar na primeira execução.
+- `.url`, `IconFile` e a detecção de `steam.exe` foram validados por compilação cruzada e testes sob
+  Wine; a confirmação em Windows 10/11 real segue pendente (`[VALIDAR]`).

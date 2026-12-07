@@ -235,12 +235,12 @@ pub fn find_by_exe(
 pub fn exe_key(exe_raw: &str) -> String {
     let text = appid::strip_quotes(exe_raw).trim().replace('\\', "/");
     let raw = Path::new(&text);
-    let absolute = if text.starts_with('/') {
+    let absolute = if raw.is_absolute() {
         raw.to_path_buf()
     } else {
         std::path::absolute(raw).unwrap_or_else(|_| raw.to_path_buf())
     };
-    let resolved = fs::canonicalize(&absolute).unwrap_or(absolute);
+    let resolved = crate::paths::strip_verbatim(fs::canonicalize(&absolute).unwrap_or(absolute));
     let mut key = resolved.to_string_lossy().replace('\\', "/");
     while key.len() > 1 && key.ends_with('/') {
         key.pop();
@@ -418,7 +418,24 @@ pub fn steam_running() -> bool {
     false
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+pub fn steam_running() -> bool {
+    use std::process::{Command, Stdio};
+
+    let Ok(output) = Command::new("tasklist")
+        .args(["/FI", "IMAGENAME eq steam.exe", "/NH"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+    else {
+        return false;
+    };
+    String::from_utf8_lossy(&output.stdout)
+        .to_ascii_lowercase()
+        .contains("steam.exe")
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
 pub fn steam_running() -> bool {
     false
 }
@@ -729,6 +746,7 @@ mod tests {
         assert_eq!(timestamp_compact(UNIX_EPOCH), "19700101-000000");
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn normaliza_chave_do_executavel() {
         assert_eq!(exe_key("\"/jogos/Jogo.exe\""), "/jogos/Jogo.exe");
@@ -737,6 +755,22 @@ mod tests {
         assert_eq!(
             exe_key(r"\\servidor\jogos\Jogo.exe"),
             "//servidor/jogos/Jogo.exe"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn normaliza_chave_do_executavel_no_windows() {
+        assert_eq!(exe_key(r#""C:\Jogos\Jogo.exe""#), "c:/jogos/jogo.exe");
+        assert_eq!(exe_key("C:/Jogos/Jogo.exe/"), "c:/jogos/jogo.exe");
+        assert_eq!(
+            exe_key(r"\\Servidor\Jogos\Jogo.exe"),
+            "//servidor/jogos/jogo.exe"
+        );
+        assert_eq!(
+            exe_key(r"C:\Jogos\Jogo.exe"),
+            exe_key(r"c:\jogos\jogo.exe"),
+            "a chave é case-insensitive no Windows"
         );
     }
 

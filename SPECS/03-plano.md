@@ -254,14 +254,23 @@ limpa (critério de aceite) e o commit do autor.
 ## Etapa 7 — Windows
 
 **Trabalho**
-- `paths`: `%ProgramFiles(x86)%\Steam` + `HKCU\Software\Valve\Steam\SteamPath` + `libraryfolders.vdf`.
-- Normalização de caminho case-insensitive na deduplicação.
-- Detecção de `steam.exe`.
-- Atalho no desktop: `.url`/`.lnk` para `steam://rungameid/<appid>`.
-- Instalador NSIS/MSI via `tauri-action` em `windows-latest`; aviso de SmartScreen no README.
+- `paths`: `%ProgramFiles(x86)%\Steam` + `%ProgramFiles%\Steam` +
+  `HKCU\Software\Valve\Steam\SteamPath` (fallback `InstallPath`); `libraryfolders.vdf` foi
+  descartado por não influenciar onde o `shortcuts.vdf` mora.
+- Normalização de caminho case-insensitive na deduplicação, com remoção do prefixo verbatim
+  (`\\?\`) devolvido por `canonicalize`.
+- Detecção de `steam.exe` com `tasklist /FI "IMAGENAME eq steam.exe" /NH`.
+- Atalho no desktop: Internet Shortcut (`.url`) para `steam://rungameid/<appid>`, com `IconFile`
+  aceitando `.ico`/`.exe`/`.dll`; `.lnk` adiado.
+- Instalador NSIS/MSI via workflow manual em `windows-latest`
+  (`.github/workflows/build-windows.yml`, sem publicar release); aviso de SmartScreen no README.
+- `src-tauri/tauri.linux.conf.json` e `tauri.windows.conf.json` com os alvos por plataforma; job
+  `core-windows` no CI.
 
 **Critério de aceite**
 - Fluxo completo validado em Windows 10/11 real, com o mesmo core sem `cfg` espalhado pela lógica.
+  Compilação cruzada (`x86_64-pc-windows-gnu`) e testes sob Wine passam, mas **não substituem** a
+  validação real: `.url`, `IconFile`, detecção de `steam.exe` e SmartScreen seguem `[VALIDAR]`.
 
 **Commit sugerido:** `feat: suporte a Windows`
 
@@ -293,4 +302,7 @@ limpa (critério de aceite) e o commit do autor.
   `dev.offshelf.desktop`, bundles `.deb`/AppImage construídos e inspecionados, CI e release
   workflows escritos, README atualizado; falta baixar o artefato do release em máquina limpa e o
   commit do autor)*
-- [ ] Etapa 7 — Windows
+- [ ] Etapa 7 — Windows *(implementada e validada automaticamente: alvos e testes Windows compilam
+  e passam sob Wine, `core-windows` no CI, `.url` e empacotamento NSIS/MSI escritos; falta o fluxo
+  completo em Windows 10/11 real — `.url`, `IconFile`, `steam.exe` e SmartScreen — e o commit do
+  autor)*

@@ -1,0 +1,39 @@
+# Rust
+target/
+**/target/
+*.rs.bk
+Cargo.lock.orig
+
+# Node
+node_modules/
+dist/
+.pnpm-store/
+.parcel-cache/
+
+# Tauri
+src-tauri/gen/schemas/
+src-tauri/target/
+
+# Artefatos de build
+*.AppImage
+*.deb
+*.rpm
+*.msi
+*.exe
+*.dmg
+
+# Backups gerados em tempo de execução
+shortcuts.vdf.bak-*
+*.tmp
+
+# Ambiente
+.env
+.env.*
+
+# Editores e SO
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+Thumbs.db

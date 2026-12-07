@@ -26,6 +26,8 @@ pub enum Value {
     WideString(String),
     Color([u8; 4]),
     Uint64(u64),
+    /// Não é produzido pelo formato binário da Valve (não há tipo int64). Ao serializar, vira um
+    /// `0x07` de 8 bytes e volta como [`Value::Uint64`].
     Int64(i64),
 }
 

@@ -33,10 +33,10 @@ fn sample() -> Vec<u8> {
 
     out.push(0x00);
     out.extend_from_slice(b"tags\0");
-    out.push(0x08);
-
+    out.push(0x08); // fim do objeto "tags"
     out.push(0x08); // fim do atalho
-    out.push(0x08); // fim do arquivo
+    out.push(0x08); // fim do objeto "shortcuts"
+    out.push(0x08); // fim do arquivo (raiz)
     out
 }
 
@@ -84,4 +84,42 @@ fn tipo_desconhecido_gera_erro() {
     let bytes = vec![0x00, b'a', 0x00, 0x0F, b'b', 0x00];
     let erro = vdf::binary::parse(&bytes).unwrap_err().to_string();
     assert!(erro.contains("0x0f"), "mensagem inesperada: {erro}");
+}
+
+#[test]
+fn serializa_de_volta_para_os_mesmos_bytes() {
+    let original = sample();
+    let parsed = vdf::binary::parse(&original).expect("parse");
+    assert_eq!(vdf::binary::to_bytes(&parsed), original);
+}
+
+#[test]
+fn round_trip_cobre_todos_os_tipos_suportados() {
+    let mut inner = offshelf_core::Object::new();
+    inner.insert("string".into(), Value::String("texto".into()));
+    inner.insert("int".into(), Value::Int(-42));
+    inner.insert("uint".into(), Value::Uint64(9_000_000_000));
+    inner.insert("float".into(), Value::Float(1.5));
+    inner.insert("pointer".into(), Value::Pointer(0xdead_beef));
+    inner.insert("color".into(), Value::Color([1, 2, 3, 255]));
+    inner.insert("wide".into(), Value::WideString("ç".into()));
+    let mut nested = offshelf_core::Object::new();
+    nested.insert("vazio".into(), Value::Object(offshelf_core::Object::new()));
+    inner.insert("objeto".into(), Value::Object(nested));
+
+    // A raiz do formato binário só aceita objetos nomeados.
+    let mut root = offshelf_core::Object::new();
+    root.insert("tudo".into(), Value::Object(inner));
+    let tree = Value::Object(root);
+
+    let bytes = vdf::binary::to_bytes(&tree);
+    assert_eq!(vdf::binary::parse(&bytes).expect("reparse"), tree);
+}
+
+#[test]
+fn objeto_vazio_termina_com_um_unico_end() {
+    assert_eq!(
+        vdf::binary::to_bytes(&Value::Object(Default::default())),
+        vec![0x08]
+    );
 }

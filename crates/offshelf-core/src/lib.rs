@@ -10,6 +10,7 @@ pub mod appid;
 pub mod error;
 pub mod grid;
 pub mod paths;
+pub mod shortcut;
 pub mod vdf;
 
 pub use error::{Error, Result};

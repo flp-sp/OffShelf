@@ -109,6 +109,71 @@ fn exe_tem_aspas_literais_e_startdir_nao() {
 }
 
 #[test]
+fn round_trip_do_arquivo_real_e_byte_a_byte() {
+    let parsed = vdf::binary::parse(SHORTCUTS).expect("parse");
+    assert_eq!(
+        vdf::binary::to_bytes(&parsed),
+        SHORTCUTS,
+        "serializar e reparsear deve reproduzir o arquivo real sem diferença"
+    );
+}
+
+#[test]
+fn modelo_tipado_preserva_a_arvore_original() {
+    let entries = shortcuts();
+    let typed = offshelf_core::shortcut::parse_shortcuts(SHORTCUTS).expect("modelo");
+
+    assert_eq!(typed.len(), 2);
+    for ((_, original), shortcut) in entries.iter().zip(&typed) {
+        assert_eq!(
+            &shortcut.to_object(),
+            original,
+            "o modelo não pode perder nem reordenar campos (extras vão para o fim)"
+        );
+    }
+}
+
+#[test]
+fn modelo_tipado_expoe_campos_uteis() {
+    let typed = offshelf_core::shortcut::parse_shortcuts(SHORTCUTS).expect("modelo");
+
+    let steam_created = &typed[1];
+    assert_eq!(steam_created.app_name, "gta-vc.exe");
+    assert_eq!(
+        steam_created.exe_path(),
+        "/home/user/Jogos/GTA Vice City/gta-vc.exe"
+    );
+    assert_eq!(steam_created.appid_u32(), 3_937_701_392);
+    assert_eq!(steam_created.allow_desktop_config, 1);
+    assert_eq!(steam_created.allow_overlay, 1);
+    assert!(steam_created.tags.is_empty());
+    assert!(steam_created.extra.is_empty());
+}
+
+#[test]
+fn atalho_novo_grava_appid_gerado_e_exe_com_aspas() {
+    let shortcut = offshelf_core::shortcut::Shortcut::new("GTA Vice City", "/jogos/gta-vc.exe")
+        .with_generated_appid();
+
+    // O appid é sempre negativo (bit mais alto ligado) e reprodutível.
+    assert!(shortcut.appid < 0);
+    assert_eq!(
+        shortcut.appid_u32(),
+        offshelf_core::appid::generate("/jogos/gta-vc.exe", "GTA Vice City")
+    );
+    assert_eq!(shortcut.exe, "\"/jogos/gta-vc.exe\"");
+    assert_eq!(shortcut.exe_path(), "/jogos/gta-vc.exe");
+    assert_eq!(shortcut.allow_desktop_config, 1);
+    assert_eq!(shortcut.allow_overlay, 1);
+
+    // O caminho não é hasheado duas vezes com aspas: gerar de novo com o Exe já entre aspas dá o
+    // mesmo appid.
+    let again = offshelf_core::shortcut::Shortcut::new("GTA Vice City", shortcut.exe.clone())
+        .with_generated_appid();
+    assert_eq!(again.appid, shortcut.appid);
+}
+
+#[test]
 fn loginusers_real_resolve_steamid32_e_usuario_ativo() {
     let temp = tempfile::tempdir().unwrap();
     fs::create_dir_all(temp.path().join("config")).unwrap();

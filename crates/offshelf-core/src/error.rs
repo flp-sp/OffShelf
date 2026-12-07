@@ -28,11 +28,20 @@ pub enum Error {
 
     #[error("VDF inválido: {message}")]
     Vdf { message: String },
+
+    #[error("atalho inválido: {message}")]
+    InvalidShortcut { message: String },
 }
 
 impl Error {
     pub(crate) fn vdf(message: impl Into<String>) -> Self {
         Error::Vdf {
+            message: message.into(),
+        }
+    }
+
+    pub(crate) fn shortcut(message: impl Into<String>) -> Self {
+        Error::InvalidShortcut {
             message: message.into(),
         }
     }

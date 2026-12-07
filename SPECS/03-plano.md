@@ -63,13 +63,16 @@ tipos, SteamID32 em `userdata/`, aspas em `Exe`, e que o Steam não recalcula o 
 - `active_user()` com `AutoLogin` → `timestamp` → mtime, com conversão SteamID64 → SteamID32. ✅
 - Parser VDF texto (para `loginusers.vdf`) e **parser VDF binário** com tipos
   string/int32/float/pointer/color/uint64/end. ✅
-- **Falta:** `Shortcut` model (struct tipada sobre a árvore VDF) e conversão para/de árvore.
-- **Falta:** teste de ida e volta (parse → serialize → parse == original) — o serializador binário
-  entra na Etapa 2, então o round-trip fechado só existe lá; aqui vale comparar a árvore.
+- `Shortcut` model tipado sobre a árvore VDF, com `from_object`/`to_object` e preservação de
+  campos desconhecidos em `extra`. ✅
+- **Serializador** `vdf::binary::to_bytes`, inverso do parser. ✅
+  (Antecipado da Etapa 2 porque o critério de aceite desta etapa é o round-trip.)
+- Teste de ida e volta contra a fixture real: `parse → to_bytes` reproduz os 787 bytes originais. ✅
+- Detecção testada com Flatpak simulado e com nativo tendo precedência. ✅
 
 **Critério de aceite**
-- Em Linux nativo e em Flatpak simulado (diretório fake), a detecção retorna o caminho esperado.
-- Round-trip do fixture real reproduz o arquivo byte a byte (ou diferença documentada).
+- Em Linux nativo e em Flatpak simulado (diretório fake), a detecção retorna o caminho esperado. ✅
+- Round-trip do fixture real reproduz o arquivo byte a byte. ✅ (787 B, sem diferença)
 
 **Commit sugerido:** `feat(core): descoberta do Steam e leitura de shortcuts.vdf`
 
@@ -84,7 +87,6 @@ tipos, SteamID32 em `userdata/`, aspas em `Exe`, e que o Steam não recalcula o 
   `02-tecnico.md`), gravado como int32 e usado na forma não assinada nos nomes de `grid/`.
 - `library::add_or_update()`: backup com timestamp, escrita em `.tmp` + `rename`, reparse de
   validação, restauração automática em falha.
-- Serializador VDF binário completo (fecha o round-trip parse → serialize → parse do fixture).
 - Deduplicação por caminho de `Exe`; atualização preserva `appid`.
 - Aviso de Steam em execução (detecção de processo) — não bloqueia.
 - Comando CLI `add-shortcut` para testar sem UI.
@@ -94,7 +96,8 @@ tipos, SteamID32 em `userdata/`, aspas em `Exe`, e que o Steam não recalcula o 
 - **O Steam mantém o appid gravado por nós** (não recalcula) depois de reiniciar.
 - Adicionar duas vezes o mesmo executável mantém **uma** entrada.
 - Teste automatizado: corromper a gravação de propósito e verificar restauração do backup.
-- Round-trip do fixture real reproduz a árvore byte a byte (ou diferença documentada).
+- Round-trip do fixture real continua byte a byte depois de reescrever com o serializador. ✅ (já
+  coberto na Etapa 1; repetir com o arquivo regravado por `add_or_update`)
 
 **Commit sugerido:** `feat(core): escrita atômica de atalhos não-Steam na biblioteca`
 
@@ -205,7 +208,7 @@ tipos, SteamID32 em `userdata/`, aspas em `Exe`, e que o Steam não recalcula o 
 ## Progresso
 
 - [x] Etapa 0 — bootstrap + validação empírica
-- [ ] Etapa 1 — descoberta + leitura (pendente apenas o modelo `Shortcut` tipado)
+- [x] Etapa 1 — descoberta + leitura
 - [ ] Etapa 2 — escrita
 - [ ] Etapa 3 — artes
 - [ ] Etapa 4 — UI

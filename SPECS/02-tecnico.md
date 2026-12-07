@@ -23,7 +23,7 @@ Offshelf/
 │   │   │   ├── appid.rs        # crc32 e candidatos de AppID de atalho
 │   │   │   ├── grid.rs         # leitura de config/grid/ e nomes de arquivo
 │   │   │   ├── vdf/            # VDF texto (leitura) e VDF binário (leitura + escrita)
-│   │   │   ├── shortcut.rs     # (Etapa 1) modelo de atalho e idempotência
+│   │   │   ├── shortcut.rs     # modelo tipado de atalho (from_object/to_object) e parse_shortcuts
 │   │   │   ├── library.rs      # (Etapa 2) "adicionar à biblioteca", backup, escrita atômica
 │   │   │   ├── steam_api.rs    # (Etapa 3) storesearch / appdetails
 │   │   │   ├── assets.rs       # (Etapa 3) download + conversão das artes
@@ -162,6 +162,49 @@ Motivos:
 
 **Validação obrigatória na Etapa 2** (não assumir): gravar um atalho com appid nosso, reiniciar o
 Steam e verificar que o valor gravado é mantido e que a arte é encontrada pelo nome do arquivo.
+
+### Modelo `Shortcut`
+
+`shortcut.rs` dá tipo aos 18 campos observados, na mesma ordem em que o Steam grava, e preserva
+qualquer chave desconhecida em `extra` (para não perder dados de versões futuras do cliente):
+
+```rust
+pub struct Shortcut {
+    pub appid: i32,
+    pub app_name: String,
+    pub exe: String,              // com aspas literais; use exe_path() para o caminho limpo
+    pub start_dir: String,
+    pub icon: String,
+    pub shortcut_path: String,
+    pub launch_options: String,
+    pub is_hidden: i32,
+    pub allow_desktop_config: i32,
+    pub allow_overlay: i32,
+    pub open_vr: i32,
+    pub devkit: i32,
+    pub devkit_game_id: String,
+    pub devkit_override_appid: i32,
+    pub last_play_time: i32,
+    pub flatpak_app_id: String,
+    pub sort_as: String,          // chave "sortas" no arquivo
+    pub tags: IndexMap<String, String>,
+    pub extra: Object,
+}
+
+impl Shortcut {
+    pub fn new(name, exe) -> Self;                 // padrões do Steam (D3), appid = 0
+    pub fn with_generated_appid(self) -> Self;     // só ao criar; nunca ao atualizar
+    pub fn from_object(&Object) -> Result<Self>;
+    pub fn to_object(&self) -> Object;
+    pub fn exe_path(&self) -> &str;
+    pub fn appid_u32(&self) -> u32;
+}
+pub fn parse_shortcuts(bytes: &[u8]) -> Result<Vec<Shortcut>>;
+pub fn quote_exe(path: &str) -> String;
+
+// vdf::binary
+pub fn to_bytes(value: &Value) -> Vec<u8>;         // inverso de parse; round-trip byte a byte
+```
 
 ### Escrita segura (obrigatória)
 

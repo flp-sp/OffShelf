@@ -1,4 +1,4 @@
-//! Parser de VDF binário (`shortcuts.vdf`).
+//! Leitura e escrita de VDF binário (`shortcuts.vdf`).
 //!
 //! Formato: sequência de entradas com um byte de tipo, nome terminado em `\0` e,
 //! dependendo do tipo, o valor. Objetos são delimitados por `0x00` (início) e `0x08` (fim).
@@ -6,6 +6,9 @@
 //! ```text
 //! 00 "shortcuts" 00 | 00 "0" 00 | 01 "AppName" 00 "Jogo" 00 | 02 "appid" 00 <i32> ...
 //! ```
+//!
+//! [`parse`] e [`to_bytes`] são inversos quando todos os tipos são conhecidos: o round-trip do
+//! `shortcuts.vdf` real reproduz os bytes originais (testado com fixture).
 
 use crate::error::{Error, Result};
 
@@ -51,6 +54,88 @@ pub fn parse(bytes: &[u8]) -> Result<Value> {
 struct Parser<'a> {
     bytes: &'a [u8],
     pos: usize,
+}
+
+/// Serializa uma árvore VDF para o formato binário.
+///
+/// Escreve primeiro os campos e termina o objeto com [`TYPE_END`]; no nível raiz, um único
+/// `TYPE_END` fecha o arquivo (é o `0x08 0x08` observado no `shortcuts.vdf` real).
+///
+/// A ordem das chaves é a do [`Object`] (um `IndexMap`), então `parse` → `to_bytes` reproduz o
+/// arquivo original byte a byte quando todos os tipos são conhecidos.
+pub fn to_bytes(value: &Value) -> Vec<u8> {
+    let mut out = Vec::new();
+    match value {
+        Value::Object(root) => {
+            for (key, value) in root {
+                write_entry(&mut out, key, value);
+            }
+            out.push(TYPE_END);
+        }
+        other => write_entry(&mut out, "", other),
+    }
+    out
+}
+
+fn write_entry(out: &mut Vec<u8>, key: &str, value: &Value) {
+    match value {
+        Value::Object(object) => {
+            out.push(TYPE_OBJECT);
+            write_cstring(out, key);
+            for (nested_key, nested_value) in object {
+                write_entry(out, nested_key, nested_value);
+            }
+            out.push(TYPE_END);
+        }
+        Value::String(string) => {
+            out.push(TYPE_STRING);
+            write_cstring(out, key);
+            write_cstring(out, string);
+        }
+        Value::WideString(string) => {
+            out.push(TYPE_WIDESTRING);
+            write_cstring(out, key);
+            for unit in string.encode_utf16() {
+                out.extend_from_slice(&unit.to_le_bytes());
+            }
+            out.extend_from_slice(&0u16.to_le_bytes());
+        }
+        Value::Int(int) => {
+            out.push(TYPE_INT32);
+            write_cstring(out, key);
+            out.extend_from_slice(&int.to_le_bytes());
+        }
+        Value::Int64(int) => {
+            out.push(TYPE_UINT64);
+            write_cstring(out, key);
+            out.extend_from_slice(&int.to_le_bytes());
+        }
+        Value::Uint64(int) => {
+            out.push(TYPE_UINT64);
+            write_cstring(out, key);
+            out.extend_from_slice(&int.to_le_bytes());
+        }
+        Value::Float(float) => {
+            out.push(TYPE_FLOAT32);
+            write_cstring(out, key);
+            out.extend_from_slice(&float.to_le_bytes());
+        }
+        Value::Pointer(pointer) => {
+            out.push(TYPE_POINTER);
+            write_cstring(out, key);
+            out.extend_from_slice(&pointer.to_le_bytes());
+        }
+        Value::Color(color) => {
+            out.push(TYPE_COLOR);
+            write_cstring(out, key);
+            out.extend_from_slice(color);
+        }
+    }
+}
+
+fn write_cstring(out: &mut Vec<u8>, string: &str) {
+    out.extend_from_slice(string.as_bytes());
+    out.push(0);
 }
 
 impl Parser<'_> {

@@ -44,6 +44,17 @@ pub fn has_quotes(value: &str) -> bool {
     strip_quotes(value).len() != value.trim().len()
 }
 
+/// AppID que o OffShelf grava em atalhos que ele mesmo cria.
+///
+/// O gerador do Steam não é reproduzível (D5), mas o cliente preserva o valor gravado (D6).
+/// Usamos `crc32(exe_minusculo + nome)` com o bit mais alto ligado: sempre negativo (como o Steam
+/// grava) e impossível de colidir com um appid real da loja. O mesmo número, na forma não
+/// assinada, nomeia os arquivos de arte em `config/grid/`.
+pub fn generate(exe_raw: &str, name: &str) -> u32 {
+    let exe = strip_quotes(exe_raw).to_lowercase();
+    crc32(&format!("{exe}{}", name.trim())) | HIGH_BIT
+}
+
 /// Todas as variantes plausíveis para `(exe, nome)`, para comparação empírica.
 pub fn candidates(exe_raw: &str, name_raw: &str) -> Vec<AppIdCandidate> {
     let exe = strip_quotes(exe_raw);

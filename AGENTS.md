@@ -67,18 +67,21 @@ SPECS/                  # 00-stack, 01-escopo, 02-tecnico, 03-plano
 ```
 
 ## Estado atual
-Etapa 0 **concluída** (`SPECS/03-plano.md`), aguardando o commit do autor. Existe:
+Etapa 1 **concluída**, aguardando o commit do autor. Existe:
 
 - workspace Rust com `crates/offshelf-core` + `crates/offshelf-cli` (`cargo test` e
   `cargo clippy --all-targets -- -D warnings` verdes);
-- `offshelf dump`: resolve o usuário ativo, lê `shortcuts.vdf` binário com tipos, testa os
-  candidatos de `crc32` do `appid` e lista `config/grid/`. Somente leitura;
+- detecção do Steam (nativo/Flatpak) e usuário ativo, com conversão SteamID64 → SteamID32;
+- parsers de VDF texto e binário **e** serializador binário com round-trip byte a byte comprovado
+  contra a fixture real;
+- modelo `Shortcut` tipado (18 campos + `extra` para chaves desconhecidas);
+- `offshelf dump`: lista atalhos, tipos, candidatos de appid e `config/grid/`. Somente leitura;
 - fixtures reais anonimizadas em `crates/offshelf-core/tests/fixtures/`.
 
 Todas as hipóteses da Etapa 0 foram resolvidas: appid passa a ser **gerado** pelo OffShelf
 (`crc32(exe_minusculo+nome) | 0x80000000`) e os nomes de arte em `grid/` estão confirmados
 (`<appid>.jpg`, `<appid>p.jpg`, `<appid>_hero.jpg`, `<appid>_logo.jpg`).
-Próxima etapa: `Shortcut` model (Etapa 1) e escrita atômica (Etapa 2).
+Próxima etapa: Etapa 2 — `library::add_or_update` com backup, escrita atômica e dedupe por `Exe`.
 `src-tauri` e o frontend Svelte só entram na Etapa 4.
 
 ## Specs

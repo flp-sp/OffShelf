@@ -252,9 +252,39 @@ pub struct SteamUser {
 ///
 /// A ordem importa: nativo antes de Flatpak, e o primeiro caminho válido vence.
 pub fn detect() -> Result<SteamInstall> {
+    let home = home_dir();
+    let xdg_data_home = env::var_os("XDG_DATA_HOME").map(PathBuf::from);
+    detect_candidates(candidates(home.as_deref(), xdg_data_home.as_deref()))
+}
+
+/// Candidatos em ordem de precedência, sem tocar no ambiente real.
+///
+/// Separado de [`detect`] para permitir testar a ordem e o Flatpak simulado sem alterar
+/// variáveis de ambiente do processo (que são globais e quebram testes paralelos).
+fn candidates(home: Option<&Path>, xdg_data_home: Option<&Path>) -> Vec<(PathBuf, InstallKind)> {
+    let mut candidates = Vec::new();
+
+    if let Some(home) = home {
+        candidates.push((home.join(".local/share/Steam"), InstallKind::Native));
+        candidates.push((home.join(".steam/steam"), InstallKind::Native));
+        candidates.push((
+            home.join(".var/app/com.valvesoftware.Steam/.local/share/Steam"),
+            InstallKind::Flatpak,
+        ));
+    }
+
+    if let Some(xdg_data_home) = xdg_data_home {
+        candidates.push((xdg_data_home.join("Steam"), InstallKind::Native));
+    }
+
+    candidates
+}
+
+/// Primeiro candidato válido vence; devolve a lista pesquisada quando nenhum serve.
+fn detect_candidates(candidates: Vec<(PathBuf, InstallKind)>) -> Result<SteamInstall> {
     let mut searched = Vec::new();
 
-    for (candidate, kind) in candidates() {
+    for (candidate, kind) in candidates {
         searched.push(candidate.display().to_string());
         if is_valid_root(&candidate) {
             return Ok(SteamInstall {
@@ -267,28 +297,6 @@ pub fn detect() -> Result<SteamInstall> {
     Err(Error::SteamNotFound {
         searched: searched.join(", "),
     })
-}
-
-fn candidates() -> Vec<(PathBuf, InstallKind)> {
-    let mut candidates = Vec::new();
-
-    if let Some(home) = home_dir() {
-        candidates.push((home.join(".local/share/Steam"), InstallKind::Native));
-        candidates.push((home.join(".steam/steam"), InstallKind::Native));
-        candidates.push((
-            home.join(".var/app/com.valvesoftware.Steam/.local/share/Steam"),
-            InstallKind::Flatpak,
-        ));
-    }
-
-    if let Ok(xdg_data_home) = env::var("XDG_DATA_HOME") {
-        candidates.push((
-            PathBuf::from(xdg_data_home).join("Steam"),
-            InstallKind::Native,
-        ));
-    }
-
-    candidates
 }
 
 fn home_dir() -> Option<PathBuf> {
@@ -309,5 +317,76 @@ fn field_str(object: &Object, key: &str) -> Option<String> {
         Some(Value::String(value)) | Some(Value::WideString(value)) => Some(value.clone()),
         Some(other) => Some(other.to_string()),
         None => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+
+    fn fake_root(root: &Path) {
+        fs::create_dir_all(root.join("config")).unwrap();
+        fs::write(root.join("config/loginusers.vdf"), "\"users\"\n{\n}\n").unwrap();
+        fs::create_dir_all(root.join("userdata")).unwrap();
+    }
+
+    #[test]
+    fn candidatos_ficam_em_ordem_de_precedencia() {
+        let home = Path::new("/home/teste");
+        let list = candidates(Some(home), Some(Path::new("/dados")));
+        let paths: Vec<&Path> = list.iter().map(|(path, _)| path.as_path()).collect();
+
+        assert_eq!(
+            paths,
+            vec![
+                Path::new("/home/teste/.local/share/Steam"),
+                Path::new("/home/teste/.steam/steam"),
+                Path::new("/home/teste/.var/app/com.valvesoftware.Steam/.local/share/Steam"),
+                Path::new("/dados/Steam"),
+            ]
+        );
+        assert_eq!(list[2].1, InstallKind::Flatpak);
+        assert_eq!(list[0].1, InstallKind::Native);
+    }
+
+    #[test]
+    fn detecta_flatpak_simulado_quando_nao_ha_nativo() {
+        let temp = tempfile::tempdir().unwrap();
+        let flatpak = temp
+            .path()
+            .join(".var/app/com.valvesoftware.Steam/.local/share/Steam");
+        fake_root(&flatpak);
+
+        let install = detect_candidates(candidates(Some(temp.path()), None)).unwrap();
+        assert_eq!(install.kind(), InstallKind::Flatpak);
+        assert_eq!(install.root(), flatpak.canonicalize().unwrap());
+    }
+
+    #[test]
+    fn nativo_tem_precedencia_sobre_flatpak() {
+        let temp = tempfile::tempdir().unwrap();
+        let native = temp.path().join(".local/share/Steam");
+        fake_root(&native);
+        fake_root(
+            &temp
+                .path()
+                .join(".var/app/com.valvesoftware.Steam/.local/share/Steam"),
+        );
+
+        let install = detect_candidates(candidates(Some(temp.path()), None)).unwrap();
+        assert_eq!(install.kind(), InstallKind::Native);
+        assert_eq!(install.root(), native.canonicalize().unwrap());
+    }
+
+    #[test]
+    fn sem_candidatos_validos_o_erro_lista_os_caminhos() {
+        let temp = tempfile::tempdir().unwrap();
+        let erro = detect_candidates(candidates(Some(temp.path()), None))
+            .unwrap_err()
+            .to_string();
+        assert!(erro.contains("loginusers") || erro.contains("não encontrada"));
+        assert!(erro.contains(".var/app/com.valvesoftware.Steam"));
     }
 }

@@ -87,7 +87,7 @@ App desktop **Tauri v2** com core em **Rust** e UI em **Svelte 5 + Vite + TypeSc
 crates/offshelf-core/   # lógica sem UI: paths, vdf (texto+binário), shortcut, library, steam_api, assets, desktop
 src-tauri/              # casca Tauri + commands
 src/                    # frontend Svelte 5
-.github/workflows/      # CI (push/PR) e release (tag v*) do Linux
+.github/workflows/      # CI (push/PR) e build manual de artefatos Linux (Actions)
 SPECS/                  # 00-stack, 01-escopo, 02-tecnico, 03-plano
 ```
 
@@ -127,8 +127,9 @@ Existe:
 - empacotamento Linux validado localmente: `.deb` (`off-shelf`, `Depends: libwebkit2gtk-4.1-0,
   libgtk-3-0`) e AppImage (ELF estático, `--appimage-extract` OK) a partir de
   `src-tauri/tauri.conf.json` com identificador `dev.offshelf.desktop`; `.github/workflows/ci.yml`
-  (fmt/clippy/test + frontend + crate Tauri) e `release.yml` (tag `v*`, confere versão, gera
-  AppImage/.deb/.tar.gz e abre rascunho de release);
+  (fmt/clippy/test + frontend + crate Tauri) e `build-linux.yml` (manual, `workflow_dispatch`:
+  confere a versão dos manifests, gera AppImage/.deb/.tar.gz e sobe como artefato do Actions para
+  download; a publicação no menu Releases é manual);
 - CLI `dump`, `add-shortcut` (com `--steam-appid`, `--with-assets` e `--overwrite-assets`; artes
   resolvidas por `IStoreBrowseService` com fallback) e resolução de nome por `storesearch` sem
   adivinhar em caso de ambiguidade;

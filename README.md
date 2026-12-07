@@ -112,10 +112,12 @@ cargo run -p offshelf-cli -- dump --all-fields # com todos os campos e tipos de 
 
 ## Release
 
-O release é publicado a partir de uma tag `v*` (ex.: `v0.1.0`), com a versão de
-`src-tauri/tauri.conf.json` e do `Cargo.toml` igual à da tag — o workflow confere e aborta se
-divergir. `.github/workflows/release.yml` gera AppImage, `.deb` e `.tar.gz` e abre um rascunho de
-release com os três anexos.
+Os artefatos Linux (AppImage, `.deb` e `.tar.gz`) são gerados pelo workflow manual
+**Actions → Build Linux artifacts → Run workflow**, que confere a versão de
+`src-tauri/tauri.conf.json` com a do `Cargo.toml` e sobe os arquivos como artefato do Actions.
+Baixe o zip do run e anexe os arquivos em **Releases → Draft a new release** com a tag
+`v<versão>` (ex.: `v0.1.0`). O workflow não publica sozinho, então criar a release pela interface
+não dispara outro build.
 
 ## Limitações conhecidas
 

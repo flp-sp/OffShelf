@@ -229,7 +229,8 @@ jogo abrir pelo Steam.
 **Trabalho**
 - `tauri.conf.json` com identificador, ícones e versão alinhada ao `Cargo.toml`.
 - Workflow de CI: `cargo test` + `clippy` + `npm run build` em push/PR.
-- Workflow de release em tag `v*`: AppImage, `.deb`, `.tar.gz`.
+- Workflow manual (`workflow_dispatch`) que gera AppImage, `.deb`, `.tar.gz` e os disponibiliza como
+  artefato do Actions para download; a publicação no menu Releases é manual.
 - README com instalação, uso, limitações (sem assinatura, Deck em Desktop Mode, escopo de artes).
 - Licença definida com o autor do projeto (não assumida).
 
@@ -239,8 +240,9 @@ jogo abrir pelo Steam.
 **Estado:** implementado e validado localmente. Identificador trocado para `dev.offshelf.desktop`
 (o antigo terminava em `.app`), bundle com `targets = ["deb","appimage"]`, metadados e ícones.
 `.github/workflows/ci.yml` (fmt/clippy/test + `npm run check`/`build` + checagem do crate Tauri) e
-`.github/workflows/release.yml` (tag `v*`, confere versão, gera AppImage/.deb/.tar.gz e abre
-rascunho de release). README reescrito. Construção real nesta máquina: `.deb` (`off-shelf`,
+`.github/workflows/build-linux.yml` (manual, `workflow_dispatch`: confere a versão dos manifests,
+gera AppImage/.deb/.tar.gz e sobe como artefato do Actions; a publicação no menu Releases é manual).
+README reescrito. Construção real nesta máquina: `.deb` (`off-shelf`,
 `Depends: libwebkit2gtk-4.1-0, libgtk-3-0`, `Categories=Game;`) e AppImage (ELF estático,
 `--appimage-extract` OK e boot real em KDE/Wayland). Falta baixar o artefato do release em máquina
 limpa (critério de aceite) e o commit do autor.

@@ -605,21 +605,46 @@ cache de Cargo e `npm`:
 - **app**: instala `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, `librsvg2-dev`, `patchelf`; roda
   `cargo fmt --check` e `cargo clippy --all-targets -- -D warnings` dentro de `src-tauri`.
 
-### Release
+### Geração dos artefatos (build manual no Actions)
 
-`.github/workflows/release.yml` dispara em tag `v*` (ex.: `v0.1.0`), com `permissions.contents:
-write`:
+`.github/workflows/build-linux.yml` é **manual** (`workflow_dispatch`): o botão **Run workflow**
+gera os pacotes e os disponibiliza para download. Ele **não** publica release — a publicação no
+menu **Releases** é feita à mão pelo autor. Isso evita o workflow disparar de novo quando a tag é
+criada pela interface.
 
 1. Instala as dependências de sistema e o Node 22; `npm ci`.
-2. **Confere a versão**: tag sem o `v` precisa ser igual à de `tauri.conf.json` e à de
-   `[workspace.package]`; divergência aborta com `::error::`.
-3. `npm run tauri -- build --bundles appimage,deb`.
-4. Monta o `tar.gz` a partir de `src-tauri/target/release/offshelf-app`.
-5. Publica um **rascunho** de release (`softprops/action-gh-release@v2`, `draft: true`,
-   `generate_release_notes: true`) com AppImage, `.deb` e `.tar.gz` anexados.
+2. **Confere a versão**: `tauri.conf.json` e `[workspace.package]` do `Cargo.toml` precisam ter o
+   mesmo valor; divergência aborta com `::error::`. A versão vira o nome do tar.gz e do artefato.
+3. `npm run tauri -- build --bundles appimage,deb` (perfil release, `ubuntu-22.04`).
+4. Monta o `tar.gz` a partir de `src-tauri/target/release/offshelf-app`, reúne AppImage, `.deb` e
+   `.tar.gz` em `artifacts/` e gera `SHA256SUMS`.
+5. Sobe tudo como artefato do Actions (`actions/upload-artifact@v4`, retenção de 30 dias) e escreve
+   os checksums no resumo do run.
+
+O download do artefato vem em um zip (`offshelf-linux-<versão>.zip`) com os arquivos na raiz. Não
+há tag envolvida; a versão sai dos manifests.
 
 Optou-se por passos manuais em vez de `tauri-action` porque o `.tar.gz` não sai do bundle do Tauri;
 o workflow já tem os artefatos no disco para montá-lo.
+
+### Publicando um release (manual)
+
+1. Commitar e empurrar o código em `main`.
+2. **Actions → Build Linux artifacts → Run workflow** (branch `main`).
+3. Abrir o run concluído e baixar o artefato **offshelf-linux-<versão>**.
+4. **Releases → Draft a new release**, tag `v<versão>` (ex.: `v0.1.0`), alvo `main`.
+5. Anexar o `.AppImage`, o `.deb` e o `.tar.gz` do zip (e, se quiser, o `SHA256SUMS`) e publicar.
+
+Como o workflow não escuta `push` de tag, criar a release pela interface **não** dispara outro
+build. A tag pode ser criada junto com a release no próprio menu.
+
+Conferir os checksums depois do upload:
+
+```sh
+sha256sum -c SHA256SUMS
+```
+
+`gh` é opcional; sem ele, tudo é feito pela interface do GitHub.
 
 ### Limitações conhecidas do release
 

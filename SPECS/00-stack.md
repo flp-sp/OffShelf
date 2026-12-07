@@ -14,7 +14,7 @@ Status: **decidido**.
 | VDF binário | implementação própria (+ `crc32fast`) |
 | Fonte de dados | Steam Store API + CDN `shared.akamai.steamstatic.com` |
 | Empacotamento | AppImage, `.deb`, `.tar.gz` (Linux) / NSIS + MSI (Windows) |
-| CI | GitHub Actions com `tauri-apps/tauri-action` |
+| CI | GitHub Actions: CI em push/PR + workflow manual que gera os artefatos Linux para download |
 | Alvos | Linux nativo, Flatpak/Steam Deck, Windows. **macOS fora do escopo.** |
 | Distribuição | Open source, releases no GitHub |
 

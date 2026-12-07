@@ -33,10 +33,13 @@ App desktop **Tauri v2** com core em **Rust** e UI em **Svelte 5 + Vite + TypeSc
   (`76561199289564628` → `1329298900`). Não usar o SteamID64 de `loginusers.vdf` como caminho.
 - `shortcuts.vdf` real: começa em `0x00 "shortcuts"\0`, chaves `"0"`, `"1"`, termina em `0x08 0x08`.
   Campos e tipos em `SPECS/02-tecnico.md` (D3). `Exe` vem com aspas literais no valor, `StartDir` sem.
-- Fórmula do `appid` de atalho não-Steam **não comprovada**: a única entrada real da máquina foi
-  criada por instalador de terceiro e não bate com nenhum candidato de `crc32`.
-  Nomes de arquivo em `config/grid/` também não comprovados (pasta estava vazia).
-  Ambos dependem de um atalho criado pelo próprio Steam — `offshelf dump` mostra a evidência.
+- Fórmula do `appid`: **não é reproduzível** — testados crc32, crc32c, fnv1a, xxh32, murmur3 e
+  md5/sha1/sha256 truncados sobre `(exe, nome)` em várias formas, sem nenhum acerto, inclusive numa
+  entrada criada pelo próprio Steam. Decisão: o OffShelf **gera** o appid
+  (`crc32(exe_minusculo+nome) | 0x80000000`) e o Steam o preserva (confirmado com entrada de
+  terceiro). Validar a escrita na Etapa 2.
+- Nomes e dimensões em `config/grid/` **ainda não comprovados** (pasta vazia nas duas amostras).
+  Depende de arte custom aplicada pela UI do Steam — `offshelf dump` mostra a evidência.
 - `config/loginusers.vdf` traz `AutoLogin` e `timestamp` por conta.
 - CORS: `store.steampowered.com`, `steamcommunity.com/actions/SearchApps` e SteamGridDB **não** liberam
   `Access-Control-Allow-Origin`; a CDN de imagens da Steam libera `*`. Por isso todo HTTP é feito no Rust.

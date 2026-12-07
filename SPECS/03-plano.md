@@ -36,18 +36,18 @@ gravação, e deixar o esqueleto do projeto compilando.
 4. **Ação do usuário (pendente):** no cliente Steam, adicionar um jogo não-Steam **pelo próprio
    Steam** (não por instalador de terceiro), definir artes custom (portrait, hero, logo, ícone) e
    fechar o Steam.
-5. Rodar `offshelf dump` de novo e conferir: nomes reais em `grid/`, dimensões, e qual candidato de
-   `crc32` bate com o `appid` da entrada.
+5. Rodar `offshelf dump` de novo e conferir os nomes reais em `grid/` e as dimensões (D7).
+   A fórmula do `appid` deixou de ser um bloqueio: ver decisão em `02-tecnico.md`.
 6. Salvar `shortcuts.vdf` (anonimizado) como fixture em `crates/offshelf-core/tests/fixtures/`.
 
 **Já validado** (ver "Descobertas da Etapa 0" em `02-tecnico.md`): formato binário, campos reais e
-tipos, SteamID32 em `userdata/`, aspas em `Exe`. **Continua aberto**: fórmula do `appid` e nomes em
-`config/grid/` — ambos dependem do passo 4.
+tipos, SteamID32 em `userdata/`, aspas em `Exe`, e que o Steam não recalcula o `appid`.
+**Continua aberto**: apenas os nomes e dimensões de `config/grid/` (D7).
 
 **Critério de aceite**
 - `cargo test` e `cargo clippy --all-targets -- -D warnings` verdes no workspace. ✅
 - `02-tecnico.md` atualizado: cada **[VALIDAR]** vira fato com evidência (ou muda de estratégia).
-  Parcial: D1–D4 resolvidos, D5–D6 pendentes.
+  Parcial: D1–D6 resolvidos (appid virou decisão de projeto), D7 pendente.
 - Fixture real comitada. Pendente.
 
 **Commit sugerido:** `chore: bootstrap do workspace e dump de shortcuts para validação`
@@ -80,17 +80,21 @@ tipos, SteamID32 em `userdata/`, aspas em `Exe`. **Continua aberto**: fórmula d
 **Objetivo:** criar uma entrada que o Steam aceite, com segurança de dados.
 
 **Trabalho**
-- `crc32` do appid com tratamento de sinal e teste contra o valor observado na Etapa 0.
+- `appid` gerado pelo OffShelf: `crc32(exe_minusculo + nome) | 0x80000000` (decisão em
+  `02-tecnico.md`), gravado como int32 e usado na forma não assinada nos nomes de `grid/`.
 - `library::add_or_update()`: backup com timestamp, escrita em `.tmp` + `rename`, reparse de
   validação, restauração automática em falha.
+- Serializador VDF binário completo (fecha o round-trip parse → serialize → parse do fixture).
 - Deduplicação por caminho de `Exe`; atualização preserva `appid`.
 - Aviso de Steam em execução (detecção de processo) — não bloqueia.
 - Comando CLI `add-shortcut` para testar sem UI.
 
 **Critério de aceite**
 - Atalho criado pelo CLI aparece na biblioteca do Steam após reiniciar o cliente.
+- **O Steam mantém o appid gravado por nós** (não recalcula) depois de reiniciar.
 - Adicionar duas vezes o mesmo executável mantém **uma** entrada.
 - Teste automatizado: corromper a gravação de propósito e verificar restauração do backup.
+- Round-trip do fixture real reproduz a árvore byte a byte (ou diferença documentada).
 
 **Commit sugerido:** `feat(core): escrita atômica de atalhos não-Steam na biblioteca`
 

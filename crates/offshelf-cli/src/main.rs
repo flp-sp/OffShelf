@@ -237,7 +237,9 @@ fn print_shortcut(index: usize, value: &Value, all_fields: bool) -> AppIdRecord 
                 .any(|candidate| candidate.value as i32 == raw || candidate.value == raw as u32)
         });
         if appid_raw.is_some() && !any_match {
-            println!("        ✗ nenhum candidato bateu: a fórmula precisa ser corrigida na spec");
+            println!(
+                "        · nenhum candidato bateu (esperado: o gerador do Steam não é nenhum destes)"
+            );
         }
     }
 

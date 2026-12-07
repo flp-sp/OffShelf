@@ -48,9 +48,20 @@ Fatos obtidos rodando `offshelf dump` contra a instalação real desta máquina 
 | D1 | `userdata/` é nomeado pelo **SteamID32**, não pelo SteamID64 de `loginusers.vdf`. `76561199289564628` → `1329298900`, ou seja `account_id = steam_id64 − 76561197960265728` | **confirmado**; `paths.rs` já converte |
 | D2 | O `shortcuts.vdf` real não traz `\x00\x00` de cabeçalho: começa em `0x00 "shortcuts"\0`, chaves `"0"`, `"1"`, e termina com `0x08 0x08` | **confirmado** pelo parser |
 | D3 | Campos reais por entrada: `appid` (int32), `AppName`, `Exe`, `StartDir`, `icon`, `ShortcutPath`, `LaunchOptions`, `DevkitGameID`, `FlatpakAppID`, `sortas` (string), `IsHidden`, `AllowDesktopConfig`, `AllowOverlay`, `OpenVR`, `Devkit`, `DevkitOverrideAppID`, `LastPlayTime` (int32) e `tags` (objeto) | **confirmado** em 1 entrada |
-| D4 | `Exe` é gravado **com aspas literais dentro da string** (`"\"/caminho/jogo.exe\""`), enquanto `StartDir` **não** tem aspas | **observado** (ver D5); implementação precisa tolerar os dois casos |
-| D5 | A entrada existente foi criada por um instalador de terceiro (`LaunchOptions` com `WINEDLLOVERRIDES=...OnlineFix64...`), então o `appid` dela (`-1196506412` / u32 `3098460884`) **não** bate com nenhum candidato de `crc32` | fórmula do appid **continua [VALIDAR]** |
-| D6 | `config/grid/` estava vazia: nomes e dimensões das artes **continuam [VALIDAR]** | pendente de atalho criado pelo próprio Steam |
+| D4 | `Exe` é gravado **com aspas literais dentro da string** (`"\"/caminho/jogo.exe\""`), enquanto `StartDir` **não** tem aspas | **observado** nas duas entradas; implementação precisa tolerar os dois casos |
+| D5 | O `appid` **não** é reproduzível por hash do par `(exe, nome)`. Testado em 2 entradas, uma delas criada pelo próprio Steam (`gta-vc.exe`, `appid -357265904` / u32 `3937701392`): crc32, crc32c, fnv1a, xxh32, murmur3 e md5/sha1/sha256 truncados, em UTF-8 e UTF-16, com/sem aspas, com barra invertida, com NUL, nas duas ordens e em 6 separadores — **nada bate** | gerador do Steam é **desconhecido**; não é necessário |
+| D6 | O Steam **não recalcula** o `appid` de atalhos existentes: a entrada criada por instalador de terceiro (D5 anterior) persistiu com o appid que o instalador escolheu, e o Steam a indexou normalmente (`config/librarycache/3098460884.json`, com seção `customimage`) | **confirmado** — decisão de projeto abaixo |
+| D7 | Nomes e dimensões de arquivo em `config/grid/` continuam desconhecidos: a pasta está vazia nas duas amostras | **pendente**: exige arte custom aplicada pela UI do Steam |
+
+### Consequência de D5 + D6
+
+Como o appid armazenado é a fonte da verdade (o Steam não o regenera), **não precisamos reproduzir
+o gerador do Steam**. O OffShelf gera o seu próprio appid — `crc32(exe_minusculo + nome) |
+0x80000000`, estável e sem risco de colidir com appids reais da Steam — grava esse valor em
+`appid` e usa o mesmo número, em forma não assinada, nos nomes de `config/grid/`.
+
+Isso vira um teste explícito na Etapa 2: escrever um atalho com appid nosso, reiniciar o Steam e
+verificar que (a) ele mantém o valor gravado e (b) encontra a arte pelo nome do arquivo.
 
 Achado lateral útil para a Etapa 6: existe o campo `FlatpakAppID` em atalhos — é o que o Steam usa
 para lançar jogos Flatpak, e vale preencher quando o executável vier de um app Flatpak.
@@ -131,18 +142,25 @@ Algoritmo:
   sem aspas (D4). O parser e o escritor precisam aceitar os dois casos; o cálculo de appid deve
   remover as aspas antes de hashear.
 
-### AppID do atalho não-Steam **[VALIDAR]**
+### AppID do atalho não-Steam
 
-Hipótese: `appid = crc32(exe_em_minusculas + nome)` interpretado como `i32`, com o bit mais alto
-ligado (por isso o valor negativo). O nome dos arquivos de arte usaria o valor **não assinado**.
+Decisão (**D5 + D6**): o OffShelf **gera** o appid em vez de tentar adivinhar o do Steam.
 
-Estado: **não comprovado**. A única entrada real disponível foi criada por instalador de terceiro
-(D5) e o `appid` dela não bate com nenhum dos 5 candidatos testados — o que sugere que ela nem foi
-derivada por `crc32`. `offshelf dump` já imprime os candidatos e marca qual bate (ou avisa que
-nenhum bateu), então basta rodar de novo depois de criar um atalho **pelo próprio Steam**.
+```
+appid_u32 = crc32(exe_em_minusculas + nome) | 0x80000000
+appid_int32 = appid_u32 as i32            // sempre negativo, como o Steam grava
+nome_no_grid = appid_u32                  // forma não assinada
+```
 
-Consequência de errar isso: a arte não aparece na biblioteca, silenciosamente. É o teste mais
-importante do projeto.
+Motivos:
+- o gerador do Steam é desconhecido (não é nenhum dos hashes comuns testados);
+- o Steam não recalcula o valor ao carregar, então um appid escrito por nós é preservado — já
+  observado com uma entrada de terceiro;
+- o bit mais alto ligado garante que nunca colidimos com um appid real da loja;
+- o valor é reprodutível a partir de `(exe, nome)`, o que mantém a operação idempotente.
+
+**Validação obrigatória na Etapa 2** (não assumir): gravar um atalho com appid nosso, reiniciar o
+Steam e verificar que o valor gravado é mantido e que a arte é encontrada pelo nome do arquivo.
 
 ### Escrita segura (obrigatória)
 
@@ -177,7 +195,7 @@ Decisão pendente na Etapa 0: **recortar** hero para 1920×620 ou usar os 3840×
 Converter sempre para PNG com fundo preservado para hero/logo (o logo precisa de alfa).
 
 Nada desta tabela está confirmado: em 2026-12-07 a pasta `grid/` da instalação de referência estava
-vazia (D6). O `offshelf dump` já lista os arquivos com dimensão, sufixo e o atalho correspondente,
+vazia (D7). O `offshelf dump` já lista os arquivos com dimensão, sufixo e o atalho correspondente,
 então a validação é só rodar de novo depois de aplicar arte custom em um atalho criado pelo Steam.
 
 ## Steam Store API

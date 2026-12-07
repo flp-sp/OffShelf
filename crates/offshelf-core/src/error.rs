@@ -26,6 +26,16 @@ pub enum Error {
         source: std::io::Error,
     },
 
+    #[error("falha ao criar {path}: {source}")]
+    CreateDir {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+
+    #[error("não foi possível determinar a pasta da Área de Trabalho: {reason}")]
+    DesktopUnknown { reason: String },
+
     #[error("falha ao gravar {path}: {source}")]
     Write {
         path: PathBuf,

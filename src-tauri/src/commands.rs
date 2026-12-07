@@ -12,7 +12,7 @@ use std::{collections::HashMap, fs, sync::Arc};
 use offshelf_core::{
     assets,
     assets::{AssetKind, AssetStatus},
-    grid,
+    desktop, grid,
     http::UreqTransport,
     library, paths,
     shortcut::Shortcut,
@@ -129,6 +129,8 @@ pub struct AddShortcutResultDto {
     pub icon_source: String,
     /// Caminho gravado no campo `icon` do atalho, quando existe.
     pub icon_path: Option<String>,
+    /// Caminho do `.desktop` criado na Área de Trabalho, quando pedido e bem-sucedido.
+    pub desktop_path: Option<String>,
 }
 
 /// Roda um trabalho bloqueante fora da thread da UI e converte o erro do core em mensagem.
@@ -497,12 +499,26 @@ fn add_shortcut_blocking(
         }
     }
 
+    // Atalho opcional na Área de Trabalho. Erro aqui é aviso: a entrada na biblioteca já existe.
+    let mut desktop_path = None;
     if input.create_desktop_shortcut {
-        warnings.push(
-            "O atalho no desktop entra na Etapa 5; o atalho na biblioteca foi criado normalmente."
-                .to_string(),
-        );
+        let icon = match icon_source.as_str() {
+            "steam" | "preserved" => icon_path.as_deref().and_then(desktop::usable_icon),
+            _ => None,
+        };
+        match desktop::create(
+            &desktop::DesktopEnv::from_system(),
+            &entry.app_name,
+            entry.appid_u32(),
+            icon,
+        ) {
+            Ok(created) => desktop_path = Some(created.path.display().to_string()),
+            Err(error) => warnings.push(format!(
+                "O atalho na Área de Trabalho não foi criado: {error}"
+            )),
+        }
     }
+
     if outcome.steam_running {
         warnings.push(
             "O Steam está aberto; reinicie o cliente para ver o jogo na biblioteca.".to_string(),
@@ -522,5 +538,6 @@ fn add_shortcut_blocking(
         warnings,
         icon_source,
         icon_path,
+        desktop_path,
     })
 }

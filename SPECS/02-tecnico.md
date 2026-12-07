@@ -28,7 +28,7 @@ Offshelf/
 │   │   │   ├── http.rs         # transporte GET (ureq + rustls), status sem virar erro
 │   │   │   ├── steam_api.rs    # storesearch / appdetails, cache e retry 429
 │   │   │   ├── assets.rs       # download e gravação das artes + ícone
-│   │   │   └── desktop.rs      # (Etapa 5) atalho no desktop opcional
+│   │   │   └── desktop.rs      # atalho opcional no desktop (.desktop)
 │   │   └── tests/              # testes de integração + fixtures reais anonimizadas
 │   └── offshelf-cli/           # binário `offshelf` (inspeção, add-shortcut e artes)
 ├── src-tauri/                  # (Etapa 4) casca Tauri + commands
@@ -56,6 +56,7 @@ Fatos obtidos rodando `offshelf dump` contra a instalação real desta máquina 
 | D8 | O Steam **não valida dimensão nem converte** a arte enviada (aceitou 1332×850 em todos os slots) e não gerou variantes `_2x` locais | **confirmado**; a CDN tem `_2x`, mas o cliente não cria `_2x` nem `_icon` |
 | D9 | A CDN migrou parte das artes da raiz para **subpastas com hash** (ex.: 007 First Light, appid `3768760`: `header.jpg`, `library_600x900.jpg` e `logo.png` na raiz dão 404; o caminho real vem de `IStoreBrowseService/GetItems` em `asset_url_format` + `${FILENAME}`). `community_icon` também só aparece nessa API, como hash puro que existe apenas em `.jpg` | **confirmado** em 8 jogos (220, 400, 440, 620, 1091500, 1245620, 2358720, 367520, 3768760); `library_logo` veio ausente ou `null` em todos |
 | D10 | Não existe caminho alternativo de **logo** para jogos como o 007: além de `library_logo` ausente, dão 404 `logo.png`/`logo_2x.png`/`library_logo.png` na raiz, o host antigo (`shared.akamai.steamstatic.com/steam/apps/...`), `cdn.cloudflare.steamstatic.com/steam/apps/...` e `store.steamstatic.com/public/images/apps/...`. O objeto `assets` do 007 traz `main_capsule`, `small_capsule`, `hero_capsule`, `page_background` e `edition_comparison`, mas nenhum logo | **confirmado** em 2026-12-07; logo fica indisponível sem fallback, sem falhar o atalho |
+| D11 | A pasta do desktop vem de `~/.config/user-dirs.dirs`, não de `~/Desktop`: nesta máquina (KDE) é `"$HOME/Área de trabalho"`, com o diretório existindo com esse nome (o palpite `~/Área de Trabalho` não existe). `steam` está em `/usr/bin/steam` e `x-scheme-handler/steam` resolve para `steam.desktop`. Um `.desktop` com `Exec=steam "steam://rungameid/<id>"` e modo `0755` passa em `desktop-file-validate` sem avisos | **confirmado** em 2026-12-07, criando e removendo um arquivo de teste na pasta real |
 
 ### Consequência de D5 + D6
 
@@ -418,10 +419,62 @@ depende do caminho do executável.
 
 | Plataforma | Implementação |
 |---|---|
-| Linux | arquivo `.desktop` em `$XDG_DESKTOP_DIR` (ou `~/Área de Trabalho`, `~/Desktop`), `chmod +x`, `Type=Application` |
+| Linux | arquivo `.desktop` na pasta do desktop resolvida abaixo, `chmod +x`, `Type=Application` |
 | Windows | `InternetShortcut` (`.url`) ou `.lnk` via crate `windows` **[VALIDAR na Etapa 7]** |
 
-Nunca falhar a operação principal por causa disso: erro no atalho é reportado como aviso separado.
+### Pasta de destino (D11)
+
+`XDG_DESKTOP_DIR` **não** é uma variável de ambiente do XDG: quem a define é
+`~/.config/user-dirs.dirs`, escrita por `xdg-user-dirs-update`. Nesta máquina (KDE) o valor é
+`"$HOME/Área de trabalho"` — **não** `~/Desktop` — e o diretório existe com esse nome; `xdg-user-dir
+DESKTOP` confirma. Por isso a ordem é:
+
+1. `XDG_DESKTOP_DIR` exportado no ambiente, se for absoluto (precedência explícita do usuário);
+2. `XDG_DESKTOP_DIR` de `~/.config/user-dirs.dirs`, aceitando `"$HOME/…"` e `"/absoluto"`;
+3. `~/Desktop`, `~/Área de Trabalho` ou `~/Área de trabalho` — o primeiro que **existir**;
+4. `~/Desktop` (criado).
+
+A pasta escolhida é criada com `create_dir_all` quando falta. Sem `HOME` e sem configuração, o erro
+é acionável e vira aviso; nada mais da operação falha.
+
+### Conteúdo e lançador
+
+```
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=<nome exibido>
+Comment=Jogo não-Steam adicionado pelo OffShelf
+Exec=steam "steam://rungameid/<appid>"
+Icon=<arquivo de imagem, quando existe>
+Terminal=false
+Categories=Game;
+StartupNotify=false
+```
+
+A linha `Exec` não usa a URI crua como programa (`Exec=steam://…`): o primeiro token de `Exec` é
+tratado como executável, então dependeria do ambiente resolver a URI sozinho. O escolhido é
+`steam "steam://…"` quando `steam` está no `PATH` (confirmado nesta máquina: `/usr/bin/steam`),
+depois `xdg-open "steam://…"`, e só então a URI crua. O handler `x-scheme-handler/steam` aponta para
+`steam.desktop` aqui, o que confirma o esquema registrado.
+
+`Icon=` só aparece quando o ícone é um arquivo de imagem (`png/jpg/jpeg/webp/ico/svg`); o campo
+`icon` do atalho pode apontar para o próprio `.exe`, e um binário não serve como ícone.
+
+### Regras
+
+- Nome do arquivo derivado do nome exibido, com `/`, `\` e caracteres de controle trocados por `-`,
+  limite de 80 caracteres e queda para `Jogo` se sobrar vazio.
+- **Nunca sobrescreve**: colisão vira `Nome (2).desktop`, `Nome (3).desktop`, … (até 99).
+- Escrita via `.tmp` + `rename`, com `0o755` aplicado antes do `rename` para o desktop confiar no
+  arquivo.
+- `[VALIDAR]` No GNOME o lançamento pode exigir "Allow Launching" (metadado `metadata::trusted` do
+  GVFS). O OffShelf não executa `gio`; o teste foi feito em KDE, onde o bit de execução basta.
+- `[VALIDAR]` Em Flatpak/Steam Deck o sandbox precisa de permissão de escrita na pasta do desktop e
+  `steam` pode não estar no `PATH` de dentro do sandbox; nesse caso o lançador cai para `xdg-open`
+  ou para a URI crua. Nada disso foi testado em Flatpak ainda.
+- Nunca falhar a operação principal por causa disso: erro no atalho é reportado como aviso separado
+  e a entrada na biblioteca permanece.
 
 ## Detecção de Steam em execução
 
@@ -437,6 +490,8 @@ pub enum Error {
     ActiveUserNotFound { userdata: PathBuf },
     Read { path: PathBuf, source: io::Error },
     List { path: PathBuf, source: io::Error },
+    CreateDir { path: PathBuf, source: io::Error },
+    DesktopUnknown { reason: String },
     Write { path: PathBuf, source: io::Error },
     ValidationRolledBack { path: PathBuf, reason: String },
     ValidationRestoreFailed { path: PathBuf, backup: PathBuf, reason: String, restore: String },
@@ -466,7 +521,7 @@ stack trace nunca chega à tela.
 | `search_games` | `query` | `{ appid, name, tinyImage }[]` |
 | `game_details` | `appid` | `{ appid, name, kind, description, developers[], publishers[], genres[], releaseDate, headerImage, capsuleImage, assets[{ kind, label, url }] }` (inclui `icon` quando a API o expõe) |
 | `preview_assets` | `appid` (AppID da loja) | `{ kind, label, url, path, width, height, available, reason }[]` (quatro artes + ícone quando disponível) |
-| `add_shortcut` | `{ storeAppid?, name, exe, startDir?, launchOptions?, assets[], overwriteAssets, createDesktopShortcut }` | `{ action, appid, appidU32, shortcutsPath, backupPath, steamRunning, storeAppid, storeName, assets[{ kind, label, fileName, status, bytes, reason }], warnings[], iconSource, iconPath }` |
+| `add_shortcut` | `{ storeAppid?, name, exe, startDir?, launchOptions?, assets[], overwriteAssets, createDesktopShortcut }` | `{ action, appid, appidU32, shortcutsPath, backupPath, steamRunning, storeAppid, storeName, assets[{ kind, label, fileName, status, bytes, reason }], warnings[], iconSource, iconPath, desktopPath }` |
 
 Detalhes do contrato:
 
@@ -485,8 +540,10 @@ Detalhes do contrato:
   executável. `iconSource` é `preserved`, `steam`, `executable` ou `none`.
 - `status` de cada arte é `saved`, `skipped` (já existia e `overwriteAssets=false`) ou
   `unavailable`. Falha de arte entra em `warnings` e **não** aborta o atalho.
-- `createDesktopShortcut` é aceito, mas o atalho no desktop é da Etapa 5: quando `true`, apenas
-  emite aviso; a entrada na biblioteca é criada normalmente.
+- `createDesktopShortcut` cria, **depois** da gravação e das artes, o `.desktop` com
+  `desktop::create` (`DesktopEnv::from_system` resolve pasta e lançador). O caminho criado volta em
+  `desktopPath`; qualquer erro vira aviso e `desktopPath` fica `null`. Só usa `Icon=` quando o
+  arquivo do ícone é imagem; o caminho do executável nunca é usado como ícone do `.desktop`.
 - `steamRunning`/`warnings` carregam o aviso de "reinicie o Steam"; a gravação não é bloqueada.
 
 ### Fluxo da UI (`src/App.svelte`)
@@ -499,4 +556,75 @@ Detalhes do contrato:
    **só então** repete `add_shortcut` com `overwriteAssets=true` (ou mantém as atuais).
 5. **Manual**: "não achei meu jogo" envia `storeAppid=null` e `assets=[]` → atalho sem artes.
 6. **Resultado**: ação (`created`/`updated`), AppIDs, caminho do backup, status por arte, origem do
-   ícone (`iconSource`/`iconPath`) e "reinicie o Steam" quando aplicável.
+   ícone (`iconSource`/`iconPath`), caminho do atalho no desktop (`desktopPath`, quando criado) e
+   "reinicie o Steam" quando aplicável.
+
+## Empacotamento e release
+
+Fatos verificados em 2026-12-07 construindo localmente com `npm run tauri -- build --debug`. Os
+comandos acima geram o binário do app em `src-tauri/target/<perfil>/offshelf-app` e os pacotes em
+`src-tauri/target/<perfil>/bundle/`.
+
+### Identificador e metadados
+
+- `identifier`: **`dev.offshelf.desktop`**. O valor anterior (`dev.offshelf.app`) dispara aviso do
+  Tauri porque termina em `.app` (extensão de bundle macOS); trocar cedo evita migração de
+  `app_cache_dir` depois.
+- `productName` = `OffShelf`; o binário empacotado chama-se `offshelf-app` (nome do crate
+  `offshelf-app`), e é esse o `Exec` do `.desktop` instalado.
+- Versão única em `src-tauri/tauri.conf.json` e no `[workspace.package]` do `Cargo.toml`; o
+  release confere as duas contra a tag.
+- Bundle: `targets = ["deb","appimage"]` (Linux), `category = "Game"`, `shortDescription`,
+  `longDescription`, `homepage` e `publisher` preenchidos; ícones de 32/128/256/512/1024 px mais
+  `icon.png`/`icon.ico`.
+- Licença `GPL-2.0-only` nos manifests e em `LICENSE` (não é assumida no release: o texto já está
+  versionado).
+
+### Pacotes Linux
+
+| Artefato | Nome gerado | Observações |
+|---|---|---|
+| Debian | `OffShelf_<versão>_amd64.deb` | pacote **`off-shelf`**; `Depends: libwebkit2gtk-4.1-0, libgtk-3-0`; instala `/usr/bin/offshelf-app`, `/usr/share/applications/OffShelf.desktop`, ícone em `hicolor/512x512/apps` e libs específicas em `/usr/lib/OffShelf/` |
+| AppImage | `OffShelf_<versão>_amd64.AppImage` | ELF x86-64 empacotado com `linuxdeploy`; AppDir embutido com `AppRun` e `OffShelf.desktop`; `--appimage-extract` funciona e, nesta máquina (KDE/Wayland), abriu e permaneceu rodando |
+| tar.gz | `offshelf-<tag>-linux-x86_64.tar.gz` | montado no workflow com o binário `offshelf-app` renomeado para `offshelf` + `README.md` + `LICENSE` |
+
+O `.deb` é o formato de instalação recomendado; o AppImage serve para teste sem instalar. O tar.gz
+é conveniência (binário solto). **Nenhum binário é assinado** — o README avisa.
+
+O `.desktop` do pacote herda do `tauri.conf.json`: `Categories=Game;`, `Icon=offshelf-app`,
+`Exec=offshelf-app` e `StartupWMClass=offshelf-app`.
+
+### CI
+
+`.github/workflows/ci.yml` roda em `push` para `main`, `pull_request` e `workflow_dispatch`, com
+cache de Cargo e `npm`:
+
+- **core**: `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`,
+  `cargo test --all-targets`.
+- **frontend**: `npm ci`, `npm run check`, `npm run build`.
+- **app**: instala `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, `librsvg2-dev`, `patchelf`; roda
+  `cargo fmt --check` e `cargo clippy --all-targets -- -D warnings` dentro de `src-tauri`.
+
+### Release
+
+`.github/workflows/release.yml` dispara em tag `v*` (ex.: `v0.1.0`), com `permissions.contents:
+write`:
+
+1. Instala as dependências de sistema e o Node 22; `npm ci`.
+2. **Confere a versão**: tag sem o `v` precisa ser igual à de `tauri.conf.json` e à de
+   `[workspace.package]`; divergência aborta com `::error::`.
+3. `npm run tauri -- build --bundles appimage,deb`.
+4. Monta o `tar.gz` a partir de `src-tauri/target/release/offshelf-app`.
+5. Publica um **rascunho** de release (`softprops/action-gh-release@v2`, `draft: true`,
+   `generate_release_notes: true`) com AppImage, `.deb` e `.tar.gz` anexados.
+
+Optou-se por passos manuais em vez de `tauri-action` porque o `.tar.gz` não sai do bundle do Tauri;
+o workflow já tem os artefatos no disco para montá-lo.
+
+### Limitações conhecidas do release
+
+- Ubuntu 22.04 (base do runner) exige `libfuse2` para rodar AppImage; o `.deb` não tem essa
+  dependência.
+- `Flatpak` e `Steam Deck` (Game Mode) **não** têm pacote próprio nesta etapa; o app roda nativo no
+  Desktop Mode. Empacotamento Flatpak é trabalho futuro.
+- Windows (NSIS/MSI) é a Etapa 7 e reusa o mesmo core.

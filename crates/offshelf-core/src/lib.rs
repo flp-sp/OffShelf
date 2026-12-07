@@ -6,11 +6,15 @@
 //!
 //! `steam_api` consulta a loja e `assets` baixa as artes para `config/grid/`. Nenhuma arte
 //! ausente aborta a operação principal: cada uma tem o próprio resultado.
+//!
+//! `desktop` cria o atalho opcional na Área de Trabalho (`steam://rungameid/<appid>`); erro ali
+//! também é aviso, nunca falha da operação principal.
 
 #![warn(clippy::all)]
 
 pub mod appid;
 pub mod assets;
+pub mod desktop;
 pub mod error;
 pub mod grid;
 pub mod http;

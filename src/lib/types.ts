@@ -88,4 +88,5 @@ export type AddShortcutResult = {
   warnings: string[];
   iconSource: IconSource;
   iconPath: string | null;
+  desktopPath: string | null;
 };

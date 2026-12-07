@@ -521,9 +521,9 @@
         </div>
 
         <label class="desktop-option">
-          <input type="checkbox" bind:checked={desktopShortcut} disabled />
+          <input type="checkbox" bind:checked={desktopShortcut} />
           <span>Criar atalho no desktop</span>
-          <span class="dim small">(disponível na próxima etapa)</span>
+          <span class="dim small">(abre o jogo pelo Steam)</span>
         </label>
 
         {#if submitError}
@@ -593,6 +593,12 @@
               {/if}
             </dd>
           </div>
+          {#if result.desktopPath}
+            <div>
+              <dt>Atalho no desktop</dt>
+              <dd class="mono">{result.desktopPath}</dd>
+            </div>
+          {/if}
           <div>
             <dt>Arquivo</dt>
             <dd class="mono">{result.shortcutsPath}</dd>

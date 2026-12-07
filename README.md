@@ -1,10 +1,11 @@
 # OffShelf
 
-Adicione jogos que não estão na Steam à sua biblioteca do Steam — com capa, hero e logo
-aplicados automaticamente, a partir do nome do jogo ou do AppID da Steam.
+Adicione jogos que não estão na Steam à sua biblioteca do Steam — com capa larga, capa (portrait),
+hero, logo e ícone aplicados automaticamente, a partir do nome do jogo ou do AppID da Steam.
 
-> Status: **especificação concluída, implementação não iniciada** (Etapa 0 do plano).
-> Este README é um overview vivo e será atualizado a cada etapa.
+> Status: **Linux jogável de ponta a ponta**. Etapas 0–5 implementadas (`SPECS/03-plano.md`):
+> leitura e escrita do `shortcuts.vdf`, artes, ícone, interface e atalho opcional no desktop.
+> Windows ainda não (Etapa 7).
 
 ## Sobre
 
@@ -19,49 +20,64 @@ com backup automático antes de tocar em qualquer arquivo.
 ## Como funciona
 
 1. **Busca** — o app consulta a Steam Store API por nome (ou usa o AppID informado).
-2. **Preview** — capa larga, portrait, hero e logo são baixados da CDN da Steam e
+2. **Preview** — capa larga, capa (portrait), hero, logo e ícone são baixados da CDN da Steam e
    mostrados antes de qualquer gravação.
-3. **Gravação** — a entrada é inserida no `shortcuts.vdf` do usuário Steam ativo e as artes vão para
-   `config/grid/`, com escrita atômica e verificação depois de gravar.
+3. **Gravação** — a entrada é inserida no `shortcuts.vdf` do usuário Steam ativo (backup, escrita
+   atômica e verificação depois de gravar) e as artes vão para `config/grid/`. O ícone entra no
+   campo `icon` do atalho, com fallback para o ícone do executável.
 4. **Resultado** — o jogo aparece na biblioteca do Steam; se o cliente estava aberto, o app avisa
-   que é preciso reiniciar.
+   que é preciso reiniciar. Opcionalmente, cria um atalho na Área de Trabalho que abre o jogo
+   **pelo** Steam (`steam://rungameid/<appid>`), preservando overlay e horas.
 
-## Funcionalidades planejadas (v1)
+Nada é recortado nem reescalado: as artes são gravadas como vêm da CDN.
 
-- [ ] Busca por nome e por AppID
-- [ ] Preview e seleção das artes antes de aplicar
-- [ ] Entrada na biblioteca do Steam com capa larga, portrait, hero e logo
-- [ ] Backup, escrita atômica e restauração automática em caso de falha
-- [ ] Atualiza a entrada existente em vez de duplicar (dedupe pelo executável)
-- [ ] Fluxo para jogo sem correspondência na Steam (atalho sem artes)
-- [ ] Atalho opcional na Área de Trabalho (desmarcado por padrão)
-- [ ] Suporte a Linux nativo, Flatpak/Steam Deck e Windows
+## Funcionalidades
+
+- [x] Busca por nome e por AppID
+- [x] Preview e seleção das artes (e do ícone) antes de aplicar
+- [x] Entrada na biblioteca do Steam com capa larga, capa, hero e logo
+- [x] Backup, escrita atômica e restauração automática em caso de falha
+- [x] Atualiza a entrada existente em vez de duplicar (dedupe pelo executável)
+- [x] Fluxo para jogo sem correspondência na Steam (atalho sem artes)
+- [x] Atalho opcional na Área de Trabalho (desmarcado por padrão)
+- [x] Linux nativo (AppImage, `.deb`, `.tar.gz`)
+- [ ] Windows (NSIS/MSI) — Etapa 7
+- [ ] Flatpak/Steam Deck empacotado — hoje roda nativo no Desktop Mode
+
+## Instalação
+
+Baixe o artefato mais recente em [Releases](https://github.com/flp-sp/OffShelf/releases):
+
+| Artefato | Como usar |
+|---|---|
+| `OffShelf_<versão>_amd64.deb` | `sudo apt install ./OffShelf_<versão>_amd64.deb` |
+| `OffShelf_<versão>_amd64.AppImage` | `chmod +x` e executar (Ubuntu 22.04 precisa de `libfuse2`) |
+| `offshelf-<tag>-linux-x86_64.tar.gz` | binário solto: extraia e rode `./offshelf` |
+
+Requisitos de runtime (já resolvidos pelo `.deb`): `libwebkit2gtk-4.1-0` e `libgtk-3-0`.
+Os binários **não são assinados**.
+
+## Uso
+
+1. Abra o OffShelf. O app detecta a instalação do Steam e o usuário ativo automaticamente.
+2. Busque pelo nome do jogo ou digite o AppID da Steam e escolha o resultado.
+3. Confira o preview; desmarque o que não quiser aplicar.
+4. Preencha o executável (o campo de pasta de início é preenchido sozinho) e clique em adicionar.
+5. Reinicie o Steam se ele estava aberto. O jogo aparece na biblioteca com as artes.
+
+Se alguma arte já existir, o app **não sobrescreve** sem confirmação. Se o jogo não estiver no
+catálogo da Steam, o atalho é criado mesmo assim, sem artes.
 
 ## Stack
 
 | Camada | Tecnologia |
 |---|---|
 | App desktop | [Tauri v2](https://tauri.app) |
-| Core | Rust (`reqwest`, `image`, VDF binário próprio) |
+| Core | Rust (VDF binário próprio, `ureq` + rustls, `image`) |
 | Interface | Svelte 5 + Vite + TypeScript |
-| Dados e artes | Steam Store API + CDN `shared.akamai.steamstatic.com` |
+| Dados e artes | Steam Store API (`storesearch`, `appdetails`), `IStoreBrowseService/GetItems` e CDN da Steam |
 
 Tudo roda localmente: sem servidor, sem conta, sem chave de API.
-
-## Roadmap
-
-| Etapa | Entrega |
-|---|---|
-| 0 | Bootstrap do repositório + validação do formato real dos arquivos do Steam |
-| 1 | Descoberta do Steam e leitura do `shortcuts.vdf` |
-| 2 | Escrita segura do `shortcuts.vdf` |
-| 3 | Download e gravação das artes |
-| 4 | Interface (busca, preview, adicionar) |
-| 5 | Atalho opcional no desktop |
-| 6 | Release Linux (AppImage, `.deb`, `.tar.gz`) |
-| 7 | Suporte a Windows |
-
-Detalhes, critérios de aceite e itens ainda a validar estão em [`SPECS/`](SPECS/).
 
 ## Desenvolvimento
 
@@ -72,18 +88,44 @@ O projeto é guiado por especificação. Antes de escrever código, leia:
 - [`SPECS/02-tecnico.md`](SPECS/02-tecnico.md) — detalhes técnicos (itens `[VALIDAR]` são hipóteses)
 - [`SPECS/03-plano.md`](SPECS/03-plano.md) — etapas e critérios de aceite
 
-Enquanto a interface não existe, a inspeção é feita por CLI (somente leitura):
+```sh
+npm install
+npm run tauri dev                       # app em modo desenvolvimento
+
+cargo test                              # core + CLI (95 testes)
+cargo clippy --all-targets -- -D warnings
+cargo fmt --check
+
+cd src-tauri && cargo clippy --all-targets -- -D warnings   # casca Tauri
+npm run check && npm run build          # svelte-check + build do frontend
+```
+
+O `src-tauri` tem workspace próprio; por isso os comandos Rust da casca rodam de dentro dele.
+A CI (`.github/workflows/ci.yml`) repete esses passos em push/PR.
+
+Inspeção somente leitura da instalação real:
 
 ```sh
 cargo run -p offshelf-cli -- dump              # instalação, usuário ativo, atalhos e grid
 cargo run -p offshelf-cli -- dump --all-fields # com todos os campos e tipos de cada atalho
-cargo test && cargo clippy --all-targets -- -D warnings
 ```
+
+## Release
+
+O release é publicado a partir de uma tag `v*` (ex.: `v0.1.0`), com a versão de
+`src-tauri/tauri.conf.json` e do `Cargo.toml` igual à da tag — o workflow confere e aborta se
+divergir. `.github/workflows/release.yml` gera AppImage, `.deb` e `.tar.gz` e abre um rascunho de
+release com os três anexos.
 
 ## Limitações conhecidas
 
 - Só há arte automática para jogos presentes no catálogo da Steam. Jogos fora da loja recebem o
   atalho, mas sem imagens.
+- **Logo nem sempre existe**: muitos jogos novos não têm `library_logo` na API nem `logo.png` na
+  CDN. Nesse caso só o logo fica de fora; o resto é gravado normalmente.
+- O ícone usa o `community_icon` (JPEG 32×32) da Steam; se o cliente não o renderizar, o campo
+  `icon` já cai para o ícone do executável quando não há ícone da Steam.
+- No GNOME, o atalho da Área de Trabalho pode pedir "Allow Launching" na primeira vez.
 - macOS não é suportado.
 - No Steam Deck, use em **Desktop Mode**; em Game Mode o app funciona como atalho não-Steam, sem
   garantia de boa experiência.

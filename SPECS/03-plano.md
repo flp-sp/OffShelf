@@ -203,15 +203,22 @@ podem ser removidos da instalação real depois da conferência.
 ## Etapa 5 — Atalho no desktop (opcional)
 
 **Trabalho**
-- Checkbox desmarcado por padrão na tela de adição.
-- Linux: `.desktop` com `Exec=steam://rungameid/<appid>`, `chmod +x`, respeitando
-  `XDG_DESKTOP_DIR` com fallback (`~/Desktop`, `~/Área de Trabalho`).
+- Checkbox desmarcado por padrão na tela de adição (já existia; deixou de ser `disabled`).
+- Linux: `.desktop` com `Exec=steam "steam://rungameid/<appid>"` (fallback `xdg-open`, depois URI
+  crua), `chmod 0755`, `Type=Application`.
+- Pasta do desktop resolvida por `XDG_DESKTOP_DIR` → `~/.config/user-dirs.dirs` → `~/Desktop` /
+  `~/Área de Trabalho` / `~/Área de trabalho` → `~/Desktop` criado (D11).
 - Colisão de nome: sufixo incremental, sem sobrescrever.
 - Falha aqui é aviso, nunca erro fatal.
 
 **Critério de aceite**
 - Com a opção marcada, o atalho abre o jogo **através do Steam** (overlay e horas funcionando).
 - Com a opção desmarcada, nada é criado fora do diretório do Steam.
+
+**Estado:** implementado (`desktop.rs` + `add_shortcut`/`desktopPath` + checkbox na UI). Verificado
+automaticamente: 12 testes do módulo, arquivo real criado e removido em `~/Área de trabalho` com
+`desktop-file-validate` sem avisos e modo `0755`. Falta o teste manual de clicar no atalho e ver o
+jogo abrir pelo Steam.
 
 **Commit sugerido:** `feat: atalho opcional no desktop via steam://rungameid`
 
@@ -228,6 +235,15 @@ podem ser removidos da instalação real depois da conferência.
 
 **Critério de aceite**
 - Baixar o artefato do release e usá-lo em máquina limpa sem instalar toolchain.
+
+**Estado:** implementado e validado localmente. Identificador trocado para `dev.offshelf.desktop`
+(o antigo terminava em `.app`), bundle com `targets = ["deb","appimage"]`, metadados e ícones.
+`.github/workflows/ci.yml` (fmt/clippy/test + `npm run check`/`build` + checagem do crate Tauri) e
+`.github/workflows/release.yml` (tag `v*`, confere versão, gera AppImage/.deb/.tar.gz e abre
+rascunho de release). README reescrito. Construção real nesta máquina: `.deb` (`off-shelf`,
+`Depends: libwebkit2gtk-4.1-0, libgtk-3-0`, `Categories=Game;`) e AppImage (ELF estático,
+`--appimage-extract` OK e boot real em KDE/Wayland). Falta baixar o artefato do release em máquina
+limpa (critério de aceite) e o commit do autor.
 
 **Commit sugerido:** `build: pipeline de release Linux`
 
@@ -268,6 +284,11 @@ podem ser removidos da instalação real depois da conferência.
   `cargo build` e boot do app; inclui a correção de artes por `IStoreBrowseService` e o ícone no
   campo `icon`; falta validar no cliente real a capa portrait, a capa larga e a renderização do
   ícone, além do commit do autor)*
-- [ ] Etapa 5 — atalho no desktop
-- [ ] Etapa 6 — release Linux
+- [ ] Etapa 5 — atalho no desktop *(implementado e validado automaticamente: 12 testes do módulo,
+  `.desktop` real aceito por `desktop-file-validate`; falta o teste manual de abrir o jogo pelo
+  atalho e o commit do autor)*
+- [ ] Etapa 6 — release Linux *(implementado e validado localmente: identificador
+  `dev.offshelf.desktop`, bundles `.deb`/AppImage construídos e inspecionados, CI e release
+  workflows escritos, README atualizado; falta baixar o artefato do release em máquina limpa e o
+  commit do autor)*
 - [ ] Etapa 7 — Windows

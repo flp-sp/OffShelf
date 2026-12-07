@@ -25,7 +25,7 @@ App desktop **Tauri v2** com core em **Rust** e UI em **Svelte 5 + Vite + TypeSc
 | Usuário Steam | Seleção automática do usuário ativo (`AutoLogin` → `timestamp` → mtime); sem UI de escolha |
 | Steam aberto | Grava mesmo assim e avisa que é preciso reiniciar o cliente; não bloqueia |
 | Jogo fora do catálogo Steam | Cria o atalho **sem artes**, sem falhar |
-| Atalho no desktop | Checkbox **desmarcado por padrão**, aponta para `steam://rungameid/<appid>` |
+| Atalho no desktop | Checkbox **desmarcado por padrão**, aponta para `steam://rungameid/<appid>`; pasta vinda de `user-dirs.dirs` |
 | Deduplicação | Pelo caminho normalizado do executável; entrada existente é atualizada, não duplicada |
 | Ordem de entrega | Linux primeiro; Windows por último reaproveitando o mesmo core |
 
@@ -66,6 +66,11 @@ App desktop **Tauri v2** com core em **Rust** e UI em **Svelte 5 + Vite + TypeSc
   mantém o appid após abrir/fechar o cliente. Testes com `.sh` e `StartDir` preenchido persistiram;
   um teste com `/usr/bin/true` e `StartDir` vazio foi descartado pelo Steam (causa não isolada),
   por isso atalhos novos preenchem `StartDir` com a pasta do executável.
+- Desktop: a pasta vem de `~/.config/user-dirs.dirs` — nesta máquina (KDE) `"$HOME/Área de
+  trabalho"`, com o diretório existindo com esse nome; `~/Desktop` e `~/Área de Trabalho` **não**
+  existem. `steam` está em `/usr/bin/steam` e `x-scheme-handler/steam` → `steam.desktop`. Um
+  `.desktop` com `Exec=steam "steam://rungameid/<id>"` e modo `0755` passa em
+  `desktop-file-validate` sem avisos; no KDE o bit de execução basta para lançar.
 
 ## Regras de trabalho
 - **Não assumir nada.** Item marcado `[VALIDAR]` em `SPECS/02-tecnico.md` é hipótese: precisa ser provado
@@ -82,6 +87,7 @@ App desktop **Tauri v2** com core em **Rust** e UI em **Svelte 5 + Vite + TypeSc
 crates/offshelf-core/   # lógica sem UI: paths, vdf (texto+binário), shortcut, library, steam_api, assets, desktop
 src-tauri/              # casca Tauri + commands
 src/                    # frontend Svelte 5
+.github/workflows/      # CI (push/PR) e release (tag v*) do Linux
 SPECS/                  # 00-stack, 01-escopo, 02-tecnico, 03-plano
 ```
 
@@ -89,12 +95,16 @@ SPECS/                  # 00-stack, 01-escopo, 02-tecnico, 03-plano
 Etapas 0 a 3 **concluídas e commitadas** (`257e88a` código + `d43ff2e` docs; Etapa 3 validada
 visualmente no cliente). A Etapa 4 (UI Tauri + Svelte) está **implementada e validada
 automaticamente**, já com a correção de artes por `IStoreBrowseService` e o ícone no campo `icon`:
-`npm run check` (0 erros/0 avisos), `npm run build`, `cargo test` (83 testes), `cargo clippy` e
-`cargo build` do crate Tauri, além de boot do app em modo dev sem panic. Falta a validação manual
-do fluxo completo (incluindo capa portrait e ícone) e o commit do autor.
+`npm run check` (0 erros/0 avisos), `npm run build`, `cargo test` (95 testes), `cargo clippy` e
+`cargo build` do crate Tauri, além de boot do app em modo dev sem panic. A Etapa 5 (atalho no
+desktop) também está **implementada e validada automaticamente**. A Etapa 6 (empacotamento e
+release Linux) está **implementada e validada localmente**: identificador `dev.offshelf.desktop`,
+bundles `deb`/AppImage construídos e inspecionados, CI e release workflows, README reescrito.
+Faltam as validações manuais (fluxo completo com capa portrait e ícone; abrir o jogo pelo atalho
+do desktop; baixar o artefato do release em máquina limpa) e o commit do autor.
 Existe:
 
-- workspace Rust com `crates/offshelf-core` + `crates/offshelf-cli` (`cargo test` com 83 testes,
+- workspace Rust com `crates/offshelf-core` + `crates/offshelf-cli` (`cargo test` com 95 testes,
   `cargo clippy --all-targets -- -D warnings` e `cargo fmt --check` verdes);
 - detecção do Steam (nativo/Flatpak) e usuário ativo, com conversão SteamID64 → SteamID32;
 - parsers de VDF texto e binário **e** serializador binário com round-trip byte a byte comprovado
@@ -111,6 +121,14 @@ Existe:
 - `assets`: quatro artes de grid + ícone, URLs resolvidas com fallback por campo, validação de
   formato/decodificação, `.tmp` + `rename`, preservação de arte existente sem `--overwrite-assets`
   e resultado independente por arte;
+- `desktop`: atalho opcional `.desktop` (`steam "steam://rungameid/<appid>"`, com `xdg-open` e URI
+  crua como alternativas), pasta resolvida por `XDG_DESKTOP_DIR`/`user-dirs.dirs` com fallback,
+  nome sem sobrescrita (`Nome (2).desktop`), modo `0755`, `.tmp` + `rename` e erro como aviso;
+- empacotamento Linux validado localmente: `.deb` (`off-shelf`, `Depends: libwebkit2gtk-4.1-0,
+  libgtk-3-0`) e AppImage (ELF estático, `--appimage-extract` OK) a partir de
+  `src-tauri/tauri.conf.json` com identificador `dev.offshelf.desktop`; `.github/workflows/ci.yml`
+  (fmt/clippy/test + frontend + crate Tauri) e `release.yml` (tag `v*`, confere versão, gera
+  AppImage/.deb/.tar.gz e abre rascunho de release);
 - CLI `dump`, `add-shortcut` (com `--steam-appid`, `--with-assets` e `--overwrite-assets`; artes
   resolvidas por `IStoreBrowseService` com fallback) e resolução de nome por `storesearch` sem
   adivinhar em caso de ambiguidade;
@@ -118,12 +136,13 @@ Existe:
   `add_shortcut`, com I/O e rede em `spawn_blocking`, `SteamApi` em `Arc` no estado Tauri e erros
   do core virando mensagem em português (`String`); `add_shortcut` resolve o appid antes de gravar
   (preserva o de uma entrada existente), baixa o ícone antes de `add_or_update` e aplica as quatro
-  artes depois; preview em `app_cache_dir()/preview/<appid>` servido pelo protocolo `asset`
+  artes depois; cria o `.desktop` quando `createDesktopShortcut` e devolve `desktopPath`; preview em
+  `app_cache_dir()/preview/<appid>` servido pelo protocolo `asset`
   (`protocol-asset` + escopo `$APPCACHE/**`);
 - `src/`: UI Svelte 5 com busca por nome/AppID, preview das quatro artes + ícone com checkboxes,
-  formulário de atalho, fluxo "sem artes", confirmação inline antes de sobrescrever arte e tela de
-  resultado com a origem do ícone; o frontend só chama os comandos Tauri (`src/lib/api.ts`), sem
-  disco/rede/ambiente;
+  formulário de atalho, checkbox de atalho no desktop (desmarcado), fluxo "sem artes", confirmação
+  inline antes de sobrescrever arte e tela de resultado com a origem do ícone e o caminho do
+  `.desktop`; o frontend só chama os comandos Tauri (`src/lib/api.ts`), sem disco/rede/ambiente;
 - fixtures reais anonimizadas em `crates/offshelf-core/tests/fixtures/`.
 
 Todas as hipóteses da Etapa 0 foram resolvidas: appid é **gerado** pelo OffShelf
@@ -142,9 +161,10 @@ A conferência visual da Etapa 3 foi feita em 2026-12-07: o atalho de teste "Tea
 (atalho, artes `<appid>*` e o script `~/tf2-teste.sh`) não fazem parte do produto e podem ser
 removidos da instalação real.
 
-Próxima etapa: Etapa 5 — atalho no desktop (opcional), depois release Linux e Windows. A Etapa 4
-só fecha após a validação manual do fluxo completo pela UI (re-adicionar o 007 e conferir capa
-portrait, capa larga, hero e ícone após reiniciar o Steam) e o commit do autor.
+Próxima etapa: Etapa 7 (Windows), reusando o mesmo core. As Etapas 4, 5 e 6 só fecham após a
+validação manual pela UI (re-adicionar o 007 e conferir capa portrait, capa larga, hero e ícone
+após reiniciar o Steam; abrir o jogo pelo atalho do desktop; baixar o artefato do release em
+máquina limpa) e o commit do autor.
 
 ## Specs
 - `SPECS/00-stack.md` — decisão de stack e justificativas

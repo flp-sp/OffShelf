@@ -27,7 +27,7 @@ Offshelf/
 │   │   │   ├── library.rs      # "adicionar à biblioteca", backup, escrita atômica
 │   │   │   ├── http.rs         # transporte GET (ureq + rustls), status sem virar erro
 │   │   │   ├── steam_api.rs    # storesearch / appdetails, cache e retry 429
-│   │   │   ├── assets.rs       # download e gravação das quatro artes
+│   │   │   ├── assets.rs       # download e gravação das artes + ícone
 │   │   │   └── desktop.rs      # (Etapa 5) atalho no desktop opcional
 │   │   └── tests/              # testes de integração + fixtures reais anonimizadas
 │   └── offshelf-cli/           # binário `offshelf` (inspeção, add-shortcut e artes)
@@ -54,6 +54,8 @@ Fatos obtidos rodando `offshelf dump` contra a instalação real desta máquina 
 | D6 | O Steam **não recalcula** o `appid` de atalhos existentes: a entrada criada por instalador de terceiro (D5 anterior) persistiu com o appid que o instalador escolheu, e o Steam a indexou normalmente (`config/librarycache/3098460884.json`, com seção `customimage`) | **confirmado** — decisão de projeto abaixo |
 | D7 | Os nomes em `config/grid/` são `<appid><sufixo>.<ext>`, com o appid na forma **não assinada**: `<appid>.jpg` (capa larga), `<appid>p.jpg` (portrait), `<appid>_hero.jpg`, `<appid>_logo.<ext>`. A extensão segue o arquivo enviado; o placeholder do fixture era JPEG, por isso apareceu `_logo.jpg` | **confirmado** |
 | D8 | O Steam **não valida dimensão nem converte** a arte enviada (aceitou 1332×850 em todos os slots) e não gerou variantes `_2x` locais | **confirmado**; a CDN tem `_2x`, mas o cliente não cria `_2x` nem `_icon` |
+| D9 | A CDN migrou parte das artes da raiz para **subpastas com hash** (ex.: 007 First Light, appid `3768760`: `header.jpg`, `library_600x900.jpg` e `logo.png` na raiz dão 404; o caminho real vem de `IStoreBrowseService/GetItems` em `asset_url_format` + `${FILENAME}`). `community_icon` também só aparece nessa API, como hash puro que existe apenas em `.jpg` | **confirmado** em 8 jogos (220, 400, 440, 620, 1091500, 1245620, 2358720, 367520, 3768760); `library_logo` veio ausente ou `null` em todos |
+| D10 | Não existe caminho alternativo de **logo** para jogos como o 007: além de `library_logo` ausente, dão 404 `logo.png`/`logo_2x.png`/`library_logo.png` na raiz, o host antigo (`shared.akamai.steamstatic.com/steam/apps/...`), `cdn.cloudflare.steamstatic.com/steam/apps/...` e `store.steamstatic.com/public/images/apps/...`. O objeto `assets` do 007 traz `main_capsule`, `small_capsule`, `hero_capsule`, `page_background` e `edition_comparison`, mas nenhum logo | **confirmado** em 2026-12-07; logo fica indisponível sem fallback, sem falhar o atalho |
 
 ### Consequência de D5 + D6
 
@@ -274,25 +276,35 @@ Cria ou atualiza o atalho do usuário ativo e imprime ação, appid (com e sem s
 arquivo, backup e os nomes de arte esperados em `config/grid/`. `--steam` aponta para uma raiz
 alternativa, usado para testar contra uma cópia sem tocar na instalação real.
 
-Com `--with-assets`, baixa as quatro artes depois de gravar o atalho e imprime o resultado de cada
-uma. `--steam-appid` informa o appid da loja; sem ele, o nome é resolvido por `storesearch` (regras
-acima). `--overwrite-assets` substitui artes existentes; sem a flag, elas são preservadas. Falha de
-arte (inclusive não achar o jogo ou ambiguidade) é aviso, nunca erro fatal: o atalho permanece.
+Com `--with-assets`, resolve as URLs por `IStoreBrowseService/GetItems` (fallback para os nomes
+fixos), baixa as quatro artes depois de gravar o atalho e imprime o resultado de cada uma. O CLI
+não aplica o ícone no campo `icon`; isso é exclusivo do fluxo da UI. `--steam-appid` informa o
+appid da loja; sem ele, o nome é resolvido por `storesearch` (regras acima). `--overwrite-assets`
+substitui artes existentes; sem a flag, elas são preservadas. Falha de arte (inclusive não achar o
+jogo ou ambiguidade) é aviso, nunca erro fatal: o atalho permanece.
 
 ## Artes em `config/grid/`
 
 **Confirmado (D7)** pelo fixture e conferido na CDN em 2026-12-07:
 
-| Arte | Arquivo local | Origem na CDN | Dimensão da origem (medida) |
+| Arte | Arquivo local | Origem na CDN (campo da API; fallback fixo) | Dimensão da origem (medida) |
 |---|---|---|---|
-| Capa larga (grid) | `<appid>.jpg` | `header.jpg` | 460×215 |
-| Portrait / capa da biblioteca | `<appid>p.jpg` | `library_600x900.jpg` | 300×450 |
-| Hero (fundo) | `<appid>_hero.jpg` | `library_hero.jpg` | 1920×620 |
-| Logo | `<appid>_logo.png` | `logo.png` | PNG RGBA; dimensões variam (640×98, 640×360, 4731×1018, …) |
+| Capa larga (grid) | `<appid>.jpg` | `assets.header`; fallback `header.jpg` | 460×215 |
+| Portrait / capa da biblioteca | `<appid>p.jpg` | `assets.library_capsule` (`library_600x900.jpg` ou `<hash>/library_capsule.jpg`); fallback `library_600x900.jpg` | 300×450 |
+| Hero (fundo) | `<appid>_hero.jpg` | `assets.library_hero`; fallback `library_hero.jpg` | 1920×620 |
+| Logo | `<appid>_logo.png` | `assets.library_logo` (ausente ou `null` nos testes); fallback `logo.png` | PNG RGBA; dimensões variam (640×98, 640×360, 4731×1018, …) |
+| Ícone do atalho | `<appid>_icon.jpg` (não lido do `grid/`) | `assets.community_icon` (hash; só `.jpg`); sem fallback fixo | JPEG 32×32 |
 
 As dimensões foram medidas em appids de épocas diferentes (220, 400, 440, 620, 1091500, 1245620,
 2358720, 367520) e foram as mesmas para todos. O sufixo `600x900` no nome da origem não indica a
 dimensão do arquivo base: é a variante `_2x` que tem 600×900.
+
+A URL real de cada arte é montada por `data_request.include_assets=true` →
+`assets.asset_url_format` com `${FILENAME}` substituído pelo nome que a própria API devolve (ex.:
+`steam/apps/3768760/${FILENAME}?t=1796125511` + `1159a6…/library_600x900.jpg`). O prefixo é
+`https://shared.akamai.steamstatic.com/store_item_assets/`. O `community_icon` fica em
+`https://cdn.akamai.steamstatic.com/steamcommunity/public/images/apps/<store_appid>/<hash>.jpg`.
+Cada campo é independente: se a API falhar ou não trouxer o campo, aquela arte cai no nome fixo.
 
 Regras derivadas da observação:
 - `appid` no nome do arquivo é o **não assinado** (`3937701392`), o mesmo número do `appid` int32.
@@ -306,11 +318,21 @@ Regras derivadas da observação:
 - O fixture usou a **mesma imagem 1332×850** nos quatro slots, então ele prova os nomes e que o
   Steam aceita dimensões arbitrárias, mas não serve para inferir a proporção de cada slot.
 
+### Ícone do atalho
+
+- O cliente Steam só lê **quatro sufixos** em `config/grid/`: `""`, `p`, `_hero` e `_logo`
+  (confirmado em `steamui/library.js`). **Não existe** `<appid>_icon.<ext>` no grid.
+- O ícone vive no campo `icon` do `shortcuts.vdf`, um caminho livre para um arquivo de imagem.
+- O OffShelf tenta o `community_icon` da API (JPEG 32×32), grava `<appid>_icon.jpg` em `grid/`
+  (fora dos quatro nomes que o cliente lê) e aponta o campo `icon` para esse arquivo.
+- Sem `community_icon`, ou se o download falhar, o campo `icon` aponta para o **próprio
+  executável** do jogo (o cliente extrai o ícone do binário).
+- Um `icon` já preenchido no atalho é **preservado**, salvo `overwriteAssets=true`.
+- `[VALIDAR]` Se o cliente renderiza um JPEG 32×32 no campo `icon` ainda não foi confirmado no
+  cliente real. Se não renderizar, a decisão fica entre converter para PNG ou fixar o ícone do
+  executável; falha de ícone nunca aborta o atalho.
+
 Fora do v1:
-- Ícone: a UI de arte custom do Steam oferece **quatro** slots (capa larga, portrait, hero, logo) e
-  nenhum arquivo `<appid>_icon.<ext>` apareceu em `grid/`. O campo `icon` do `shortcuts.vdf` é um
-  caminho livre para um arquivo de ícone do atalho, não um nome derivado do appid — então ícone não
-  entra no v1 (nem pelo `grid/`, nem pelo campo `icon`).
 - Variantes `_2x`: a CDN tem `library_600x900_2x.jpg` (600×900), mas o Steam não cria `_2x` local e
   o v1 grava só a versão base (300×450) — o cliente escala.
 
@@ -322,10 +344,19 @@ Sem chave, sem CORS (chamadas feitas no Rust).
 |---|---|---|
 | Busca por nome | `https://store.steampowered.com/api/storesearch/` | `term`, `l=portuguese`, `cc=BR` |
 | Detalhes | `https://store.steampowered.com/api/appdetails` | `appids=<id>`, `l=portuguese`, `cc=BR` |
+| Artes da biblioteca e ícone | `https://api.steampowered.com/IStoreBrowseService/GetItems/v1/` | `input_json` com `ids:[{"appid":<id>}]`, `context` (`language`, `country_code`) e `data_request.include_assets=true` |
 
 Campos usados de `storesearch`: `id`, `name`, `type` (sempre `"app"`), `tiny_image`.
 Campos usados de `appdetails`: `type`, `name`, `steam_appid`, `short_description`, `developers`,
 `publishers`, `genres`, `release_date`, `header_image`, `capsule_image`.
+
+`IStoreBrowseService` é uma API **interna** do cliente: oficial, sem chave e sem CORS, mas não
+documentada — pode mudar sem aviso. Por isso o OffShelf trata cada campo como opcional e cai nos
+nomes fixos da CDN (`header.jpg`, `library_600x900.jpg`, `library_hero.jpg`, `logo.png`). Campos
+usados de `response.store_items[].assets`: `asset_url_format`, `header`, `library_capsule`,
+`library_hero`, `library_logo`, `community_icon`. Um appid sem item ou um JSON inválido vira erro
+para o chamador; a UI e o comando de adicionar tratam esse erro como "usar fallback", nunca como
+falha do atalho.
 
 A resposta de `appdetails` é um objeto indexado pelo appid, com `success` e `data`. Um
 `success: false` significa appid inválido ou jogo fora da loja — vira erro acionável, não lista
@@ -433,19 +464,25 @@ stack trace nunca chega à tela.
 |---|---|---|
 | `detect_steam` | — | `{ found, path, kind, persona, accountName, steamRunning, error }` |
 | `search_games` | `query` | `{ appid, name, tinyImage }[]` |
-| `game_details` | `appid` | `{ appid, name, kind, description, developers[], publishers[], genres[], releaseDate, headerImage, capsuleImage, assets[{ kind, label, url }] }` |
-| `preview_assets` | `appid` (AppID da loja) | `{ kind, label, url, path, width, height, available, reason }[]` |
-| `add_shortcut` | `{ storeAppid?, name, exe, startDir?, launchOptions?, assets[], overwriteAssets, createDesktopShortcut }` | `{ action, appid, appidU32, shortcutsPath, backupPath, steamRunning, storeAppid, storeName, assets[{ kind, label, fileName, status, bytes, reason }], warnings[] }` |
+| `game_details` | `appid` | `{ appid, name, kind, description, developers[], publishers[], genres[], releaseDate, headerImage, capsuleImage, assets[{ kind, label, url }] }` (inclui `icon` quando a API o expõe) |
+| `preview_assets` | `appid` (AppID da loja) | `{ kind, label, url, path, width, height, available, reason }[]` (quatro artes + ícone quando disponível) |
+| `add_shortcut` | `{ storeAppid?, name, exe, startDir?, launchOptions?, assets[], overwriteAssets, createDesktopShortcut }` | `{ action, appid, appidU32, shortcutsPath, backupPath, steamRunning, storeAppid, storeName, assets[{ kind, label, fileName, status, bytes, reason }], warnings[], iconSource, iconPath }` |
 
 Detalhes do contrato:
 
-- `preview_assets` baixa as quatro artes para `app_cache_dir()/preview/<store_appid>/`, nomeadas
-  pelo AppID **da loja**, e devolve o caminho local + dimensões. O preview é descartável: a pasta é
-  limpa a cada chamada para nunca mostrar arte antiga. A UI renderiza via protocolo `asset`
-  (`convertFileSrc`), com escopo `$APPCACHE/**` e feature `protocol-asset` no crate `tauri`.
-- `add_shortcut` grava o atalho (`library::add_or_update`) e só então baixa as artes selecionadas
-  para `config/grid/`, agora nomeadas pelo AppID **gerado do atalho** (`entry.appid_u32()`). O
-  `store_appid` é usado apenas para resolver a CDN e os metadados; `storeName` é o nome da loja.
+- `preview_assets` resolve as URLs por `IStoreBrowseService/GetItems` e baixa para
+  `app_cache_dir()/preview/<store_appid>/`, nomeadas pelo AppID **da loja**, as quatro artes e o
+  ícone quando a API o traz; devolve caminho local + dimensões. O preview é descartável: a pasta é
+  limpa a cada chamada. A UI renderiza via protocolo `asset` (`convertFileSrc`), com escopo
+  `$APPCACHE/**` e feature `protocol-asset` no crate `tauri`.
+- `add_shortcut` resolve o AppID do atalho **antes** de gravar: uma entrada existente preserva o
+  appid; uma nova usa o appid gerado (`crc32(exe_minusculo+nome) | 0x80000000`). O ícone é baixado
+  antes de `library::add_or_update` para poder preencher o campo `icon`; depois da gravação, baixa
+  as artes selecionadas para `config/grid/`, nomeadas por `entry.appid_u32()`. O `store_appid` é
+  usado para resolver CDN e metadados; `storeName` é o nome da loja.
+- Ordem do ícone: preserva um `icon` existente quando `overwriteAssets=false`; senão tenta o
+  `community_icon` (grava `<appid>_icon.jpg`); se não houver ou falhar, usa o caminho do
+  executável. `iconSource` é `preserved`, `steam`, `executable` ou `none`.
 - `status` de cada arte é `saved`, `skipped` (já existia e `overwriteAssets=false`) ou
   `unavailable`. Falha de arte entra em `warnings` e **não** aborta o atalho.
 - `createDesktopShortcut` é aceito, mas o atalho no desktop é da Etapa 5: quando `true`, apenas
@@ -455,11 +492,11 @@ Detalhes do contrato:
 ### Fluxo da UI (`src/App.svelte`)
 
 1. **Busca**: nome via `search_games` ou AppID digitado direto (`game_details`).
-2. **Preview**: `game_details` + `preview_assets`; checkboxes das quatro artes; formulário de nome,
-   executável, `StartDir` e opções de lançamento pré-preenchido.
+2. **Preview**: `game_details` + `preview_assets`; checkboxes das quatro artes + ícone; formulário
+   de nome, executável, `StartDir` e opções de lançamento pré-preenchido.
 3. **Enviar**: `add_shortcut` com `overwriteAssets=false`.
 4. **Confirmação de sobrescrita**: se alguma arte voltar `skipped`, a UI mostra confirmação inline e
    **só então** repete `add_shortcut` com `overwriteAssets=true` (ou mantém as atuais).
 5. **Manual**: "não achei meu jogo" envia `storeAppid=null` e `assets=[]` → atalho sem artes.
-6. **Resultado**: ação (`created`/`updated`), AppIDs, caminho do backup, status por arte e
-   "reinicie o Steam" quando aplicável.
+6. **Resultado**: ação (`created`/`updated`), AppIDs, caminho do backup, status por arte, origem do
+   ícone (`iconSource`/`iconPath`) e "reinicie o Steam" quando aplicável.

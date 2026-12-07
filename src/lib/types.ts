@@ -1,8 +1,8 @@
 // Tipos compartilhados com os comandos Tauri (espelham os DTOs de `src-tauri/src/commands.rs`).
 
-export type AssetKind = "header" | "portrait" | "hero" | "logo";
+export type AssetKind = "header" | "portrait" | "hero" | "logo" | "icon";
 
-export const ASSET_KINDS: AssetKind[] = ["header", "portrait", "hero", "logo"];
+export const ASSET_KINDS: AssetKind[] = ["header", "portrait", "hero", "logo", "icon"];
 
 export type SteamInfo = {
   found: boolean;
@@ -73,6 +73,8 @@ export type AssetOutcomeDto = {
   reason: string | null;
 };
 
+export type IconSource = "steam" | "executable" | "preserved" | "none";
+
 export type AddShortcutResult = {
   action: string;
   appid: number;
@@ -84,4 +86,6 @@ export type AddShortcutResult = {
   storeName: string | null;
   assets: AssetOutcomeDto[];
   warnings: string[];
+  iconSource: IconSource;
+  iconPath: string | null;
 };

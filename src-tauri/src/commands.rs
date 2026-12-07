@@ -125,6 +125,10 @@ pub struct AddShortcutResultDto {
     pub store_name: Option<String>,
     pub assets: Vec<AssetOutcomeDto>,
     pub warnings: Vec<String>,
+    /// De onde veio o ícone: `steam`, `executable`, `preserved` ou `none`.
+    pub icon_source: String,
+    /// Caminho gravado no campo `icon` do atalho, quando existe.
+    pub icon_path: Option<String>,
 }
 
 /// Roda um trabalho bloqueante fora da thread da UI e converte o erro do core em mensagem.
@@ -145,6 +149,7 @@ fn kind_id(kind: AssetKind) -> &'static str {
         AssetKind::Portrait => "portrait",
         AssetKind::Hero => "hero",
         AssetKind::Logo => "logo",
+        AssetKind::Icon => "icon",
     }
 }
 
@@ -211,6 +216,25 @@ pub async fn game_details(app: AppHandle, appid: u32) -> Result<GameDetailsDto, 
     let api = app.state::<AppState>().api.clone();
     run_blocking(move || {
         let details = api.app_details(appid)?;
+        // A resolução das artes é um extra: indisponibilidade da API não impede os detalhes.
+        let resolved = api.store_assets(appid).ok();
+        let mut asset_list: Vec<AssetInfoDto> =
+            assets::plans_from_urls(appid, appid, resolved.as_ref())
+                .into_iter()
+                .map(|plan| AssetInfoDto {
+                    kind: kind_id(plan.kind),
+                    label: plan.kind.label(),
+                    url: plan.url,
+                })
+                .collect();
+        if let Some(plan) = assets::icon_plan(appid, resolved.as_ref()) {
+            asset_list.push(AssetInfoDto {
+                kind: kind_id(plan.kind),
+                label: plan.kind.label(),
+                url: plan.url,
+            });
+        }
+
         Ok(GameDetailsDto {
             appid,
             name: details.name,
@@ -226,14 +250,7 @@ pub async fn game_details(app: AppHandle, appid: u32) -> Result<GameDetailsDto, 
             release_date: details.release_date.map(|release| release.date),
             header_image: details.header_image,
             capsule_image: details.capsule_image,
-            assets: AssetKind::ALL
-                .into_iter()
-                .map(|kind| AssetInfoDto {
-                    kind: kind_id(kind),
-                    label: kind.label(),
-                    url: kind.cdn_url(appid),
-                })
-                .collect(),
+            assets: asset_list,
         })
     })
     .await
@@ -246,12 +263,19 @@ pub async fn preview_assets(app: AppHandle, appid: u32) -> Result<Vec<PreviewAss
         .app_cache_dir()
         .map_err(|error| format!("não foi possível localizar a pasta de cache: {error}"))?;
 
+    let api = app.state::<AppState>().api.clone();
+
     run_blocking(move || {
         let cache = cache_root.join("preview").join(appid.to_string());
         // O preview é descartável: começa limpo para nunca mostrar uma arte antiga.
         let _ = fs::remove_dir_all(&cache);
 
-        let plans = assets::plans(appid, appid);
+        // Falha da API ou campo ausente cai no nome fixo; o ícone só existe se a API o trouxer.
+        let resolved = api.store_assets(appid).ok();
+        let mut plans = assets::plans_from_urls(appid, appid, resolved.as_ref());
+        if let Some(icon) = assets::icon_plan(appid, resolved.as_ref()) {
+            plans.push(icon);
+        }
         let transport = UreqTransport::new();
         let outcomes = assets::apply(&cache, &plans, &transport, true);
 
@@ -319,7 +343,19 @@ fn add_shortcut_blocking(
     let install = paths::detect()?;
     let user = install.active_user()?;
 
-    let mut shortcut = Shortcut::new(&input.name, &input.exe).with_generated_appid();
+    // O appid do atalho nomeia as artes. Uma atualização preserva o appid existente (é ele que liga
+    // o atalho às artes já baixadas); uma criação usa o appid gerado pelo OffShelf.
+    let existing = library::find_by_exe(&install, &user, &input.exe)?;
+    let existing_icon = existing
+        .as_ref()
+        .map(|entry| entry.icon.clone())
+        .unwrap_or_default();
+    let mut shortcut = Shortcut::new(&input.name, &input.exe);
+    match &existing {
+        Some(entry) if entry.appid != 0 => shortcut.appid = entry.appid,
+        _ => shortcut = shortcut.with_generated_appid(),
+    }
+    let target_appid = shortcut.appid_u32();
     if let Some(start_dir) = &input.start_dir {
         shortcut.start_dir = offshelf_core::appid::strip_quotes(start_dir).to_owned();
     }
@@ -327,29 +363,101 @@ fn add_shortcut_blocking(
         shortcut.launch_options = options.clone();
     }
 
-    let outcome = library::add_or_update(&install, &user, shortcut)?;
-    let entry = &outcome.shortcut;
-
     let mut warnings = Vec::new();
     let mut asset_outcomes = Vec::new();
     let mut store_name = None;
 
-    if let Some(store_appid) = input.store_appid {
-        match api.app_details(store_appid) {
-            Ok(details) => {
-                if !details.is_game() {
-                    warnings.push(format!(
-                        "O AppID {store_appid} é do tipo \"{}\", não \"game\"; as artes podem não existir.",
-                        details.kind
-                    ));
+    // Resolve as URLs reais uma vez; `None` faz cada arte cair no nome fixo da CDN.
+    let resolved_assets = match input.store_appid {
+        Some(store_appid) => {
+            match api.app_details(store_appid) {
+                Ok(details) => {
+                    if !details.is_game() {
+                        warnings.push(format!(
+                            "O AppID {store_appid} é do tipo \"{}\", não \"game\"; as artes podem não existir.",
+                            details.kind
+                        ));
+                    }
+                    store_name = Some(details.name);
                 }
-                store_name = Some(details.name);
+                Err(error) => warnings.push(format!(
+                    "Não foi possível confirmar o AppID {store_appid} na loja: {error}"
+                )),
             }
-            Err(error) => warnings.push(format!(
-                "Não foi possível confirmar o AppID {store_appid} na loja: {error}"
-            )),
+            match api.store_assets(store_appid) {
+                Ok(assets) => Some(assets),
+                Err(error) => {
+                    warnings.push(format!(
+                        "Não foi possível resolver as artes na Steam; usando os nomes fixos: {error}"
+                    ));
+                    None
+                }
+            }
         }
+        None => None,
+    };
 
+    let grid_dir = install.grid_dir(&user);
+    let transport = UreqTransport::new();
+
+    // O ícone vai no campo `icon` do atalho, então precisa estar resolvido antes da gravação.
+    // Ordem: preservar um ícone custom → ícone da Steam → ícone do executável.
+    let icon_selected = input
+        .store_appid
+        .is_some_and(|_| input.assets.iter().any(|value| value == "icon"));
+    let (icon_source, icon_path) = if icon_selected {
+        let choice = if !existing_icon.is_empty() && !input.overwrite_assets {
+            Some((existing_icon.clone(), "preserved"))
+        } else {
+            assets::icon_plan(target_appid, resolved_assets.as_ref()).and_then(|plan| {
+                assets::apply(
+                    &grid_dir,
+                    std::slice::from_ref(&plan),
+                    &transport,
+                    input.overwrite_assets,
+                )
+                .into_iter()
+                .next()
+                .and_then(|outcome| match outcome.status {
+                    AssetStatus::Saved { .. } => Some((
+                        grid_dir.join(&outcome.file_name).display().to_string(),
+                        "steam",
+                    )),
+                    AssetStatus::SkippedExisting => Some((
+                        grid_dir.join(&outcome.file_name).display().to_string(),
+                        "preserved",
+                    )),
+                    AssetStatus::Unavailable { reason } => {
+                        warnings.push(format!("ícone: {reason}"));
+                        None
+                    }
+                })
+            })
+        };
+
+        match choice {
+            Some((path, source)) => {
+                shortcut.icon = path.clone();
+                (source.to_string(), Some(path))
+            }
+            None => {
+                // Sem ícone da Steam (ou com falha), o campo `icon` aponta para o executável.
+                let path = shortcut.exe_path().to_owned();
+                shortcut.icon = path.clone();
+                ("executable".to_string(), Some(path))
+            }
+        }
+    } else if existing_icon.is_empty() {
+        ("none".to_string(), None)
+    } else {
+        // Não pedido: `merge` preserva o ícone já configurado.
+        ("preserved".to_string(), Some(existing_icon))
+    };
+
+    let outcome = library::add_or_update(&install, &user, shortcut)?;
+    let entry = &outcome.shortcut;
+
+    if let Some(store_appid) = input.store_appid {
         let selected: Vec<AssetKind> = AssetKind::ALL
             .into_iter()
             .filter(|kind| {
@@ -359,12 +467,11 @@ fn add_shortcut_blocking(
             .collect();
 
         if !selected.is_empty() {
-            let plans: Vec<_> = assets::plans(store_appid, entry.appid_u32())
-                .into_iter()
-                .filter(|plan| selected.contains(&plan.kind))
-                .collect();
-            let transport = UreqTransport::new();
-            let grid_dir = install.grid_dir(&user);
+            let plans: Vec<_> =
+                assets::plans_from_urls(store_appid, entry.appid_u32(), resolved_assets.as_ref())
+                    .into_iter()
+                    .filter(|plan| selected.contains(&plan.kind))
+                    .collect();
             let results = assets::apply(&grid_dir, &plans, &transport, input.overwrite_assets);
 
             for result in &results {
@@ -413,5 +520,7 @@ fn add_shortcut_blocking(
         store_name,
         assets: asset_outcomes,
         warnings,
+        icon_source,
+        icon_path,
     })
 }

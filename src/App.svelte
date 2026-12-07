@@ -15,6 +15,7 @@
     AssetKind,
     AssetSelection,
     GameDetails,
+    IconSource,
     PreviewAsset,
     SearchItem,
     SteamInfo,
@@ -29,6 +30,14 @@
     portrait: true,
     hero: true,
     logo: true,
+    icon: true,
+  };
+
+  const iconSourceLabels: Record<IconSource, string> = {
+    steam: "ícone oficial da Steam",
+    executable: "ícone do executável",
+    preserved: "ícone existente preservado",
+    none: "nenhum",
   };
 
   let steam = $state<SteamInfo | null>(null);
@@ -144,6 +153,7 @@
         portrait: assets.find((asset) => asset.kind === "portrait")?.available ?? false,
         hero: assets.find((asset) => asset.kind === "hero")?.available ?? false,
         logo: assets.find((asset) => asset.kind === "logo")?.available ?? false,
+        icon: assets.find((asset) => asset.kind === "icon")?.available ?? false,
       };
     } catch (error) {
       details = null;
@@ -453,7 +463,10 @@
                     <img src={localFileUrl(asset.path)} alt={asset.label} />
                   {:else}
                     <div class="asset-missing">
-                      <span>{asset?.reason ?? "carregando…"}</span>
+                      <span
+                        >{asset?.reason ??
+                          (loadingGame ? "carregando…" : "indisponível")}</span
+                      >
                     </div>
                   {/if}
                 </div>
@@ -571,6 +584,15 @@
               <dd>{result.storeAppid}</dd>
             </div>
           {/if}
+          <div>
+            <dt>Ícone</dt>
+            <dd>
+              {iconSourceLabels[result.iconSource]}
+              {#if result.iconPath}
+                <span class="dim mono small">{result.iconPath}</span>
+              {/if}
+            </dd>
+          </div>
           <div>
             <dt>Arquivo</dt>
             <dd class="mono">{result.shortcutsPath}</dd>

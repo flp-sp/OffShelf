@@ -1,11 +1,15 @@
-//! Consultas à Steam Store API (`storesearch` e `appdetails`).
+//! Consultas à Steam: `storesearch`, `appdetails` e `IStoreBrowseService/GetItems`.
 //!
 //! Sem chave de API e sem CORS: as chamadas são feitas no Rust. O idioma e o país são fixos no v1
 //! (`portuguese`/`BR`). O transporte é injetável para que os testes não dependam da rede.
 //!
 //! Regras:
 //! - Respostas 429 são repetidas com backoff, respeitando `Retry-After` quando presente.
-//! - O cache é por sessão (memória) e guarda buscas (inclusive vazias) e detalhes bem-sucedidos.
+//! - O cache é por sessão (memória) e guarda buscas (inclusive vazias), detalhes e assets
+//!   bem-sucedidos.
+//! - `appdetails` só devolve artefatos de loja. As artes da biblioteca (portrait, hero, logo) e o
+//!   ícone vêm de `IStoreBrowseService/GetItems`, que expõe os caminhos reais — muitos jogos usam
+//!   subpastas com hash em vez dos nomes fixos na raiz da CDN.
 //! - Uma resposta inválida ou um appid sem dados vira [`crate::Error::Api`] com mensagem acionável.
 
 use std::{collections::HashMap, sync::Mutex, time::Duration};
@@ -19,6 +23,9 @@ use crate::{
 
 const LANGUAGE: &str = "portuguese";
 const COUNTRY: &str = "BR";
+const STORE_ASSET_BASE: &str = "https://shared.akamai.steamstatic.com/store_item_assets/";
+const COMMUNITY_ICON_BASE: &str =
+    "https://cdn.akamai.steamstatic.com/steamcommunity/public/images/apps";
 const MAX_ATTEMPTS: u32 = 3;
 const BASE_BACKOFF: Duration = Duration::from_secs(1);
 const MAX_BACKOFF: Duration = Duration::from_secs(8);
@@ -80,11 +87,30 @@ impl AppDetails {
     }
 }
 
+/// URLs reais das artes de um jogo, resolvidas por `IStoreBrowseService/GetItems`.
+///
+/// Cada campo é `None` quando a Steam não expõe aquele artefato. O chamador decide o fallback
+/// (nomes fixos da CDN ou ícone do executável); um campo ausente nunca é erro.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct StoreAssets {
+    /// Capa larga (460×215).
+    pub header: Option<String>,
+    /// Portrait da biblioteca (base 300×450).
+    pub library_capsule: Option<String>,
+    /// Fundo da página do jogo (1920×620).
+    pub library_hero: Option<String>,
+    /// Logo com transparência, quando a API expõe (raramente).
+    pub library_logo: Option<String>,
+    /// Ícone de comunidade 32×32 JPEG, usado no campo `icon` do atalho.
+    pub community_icon: Option<String>,
+}
+
 /// Cliente com cache de sessão e política de retry.
 pub struct SteamApi {
     transport: Box<dyn Transport>,
     searches: Mutex<HashMap<String, Vec<SearchResult>>>,
     details: Mutex<HashMap<u32, AppDetails>>,
+    assets: Mutex<HashMap<u32, StoreAssets>>,
     max_attempts: u32,
     base_backoff: Duration,
     max_backoff: Duration,
@@ -101,6 +127,7 @@ impl SteamApi {
             transport,
             searches: Mutex::new(HashMap::new()),
             details: Mutex::new(HashMap::new()),
+            assets: Mutex::new(HashMap::new()),
             max_attempts: MAX_ATTEMPTS,
             base_backoff: BASE_BACKOFF,
             max_backoff: MAX_BACKOFF,
@@ -167,6 +194,38 @@ impl SteamApi {
         Ok(details)
     }
 
+    /// Resolve as URLs reais das artes via `IStoreBrowseService/GetItems`.
+    ///
+    /// É a única fonte do portrait/hero com hash e do `community_icon`. Um appid sem assets
+    /// devolve [`StoreAssets`] vazio (o chamador usa os nomes fixos como fallback); falha de rede
+    /// ou JSON inválido vira erro acionável, também para o chamador decidir o fallback.
+    pub fn store_assets(&self, appid: u32) -> Result<StoreAssets> {
+        if let Some(cached) = lock(&self.assets).get(&appid).cloned() {
+            return Ok(cached);
+        }
+
+        let url = store_items_url(appid);
+        let body = self.get_body(&url)?;
+        let envelope: StoreItemsResponse = serde_json::from_slice(&body)
+            .map_err(|error| Error::api(&url, format!("resposta inválida: {error}")))?;
+
+        let item = envelope
+            .response
+            .store_items
+            .into_iter()
+            .next()
+            .ok_or_else(|| {
+                Error::api(
+                    &url,
+                    format!("a Steam não retornou dados para o appid {appid}"),
+                )
+            })?;
+        let assets = StoreAssets::from_item(appid, item.assets);
+
+        lock(&self.assets).insert(appid, assets.clone());
+        Ok(assets)
+    }
+
     fn get_body(&self, url: &str) -> Result<Vec<u8>> {
         let response = self.get_with_retry(url)?;
         if response.is_success() {
@@ -223,6 +282,69 @@ struct DetailsEnvelope {
     data: Option<AppDetails>,
 }
 
+#[derive(Debug, Deserialize)]
+struct StoreItemsResponse {
+    #[serde(default)]
+    response: StoreItemsEnvelope,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct StoreItemsEnvelope {
+    #[serde(default)]
+    store_items: Vec<StoreItem>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct StoreItem {
+    #[serde(default)]
+    assets: Option<StoreItemAssets>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct StoreItemAssets {
+    #[serde(default)]
+    asset_url_format: Option<String>,
+    #[serde(default)]
+    header: Option<String>,
+    #[serde(default)]
+    library_capsule: Option<String>,
+    #[serde(default)]
+    library_hero: Option<String>,
+    #[serde(default)]
+    library_logo: Option<String>,
+    #[serde(default)]
+    community_icon: Option<String>,
+}
+
+impl StoreAssets {
+    fn from_item(appid: u32, assets: Option<StoreItemAssets>) -> Self {
+        let assets = assets.unwrap_or_default();
+        let format = assets.asset_url_format.as_deref();
+        Self {
+            header: assets
+                .header
+                .as_deref()
+                .map(|name| store_url(appid, format, name)),
+            library_capsule: assets
+                .library_capsule
+                .as_deref()
+                .map(|name| store_url(appid, format, name)),
+            library_hero: assets
+                .library_hero
+                .as_deref()
+                .map(|name| store_url(appid, format, name)),
+            library_logo: assets
+                .library_logo
+                .as_deref()
+                .map(|name| store_url(appid, format, name)),
+            community_icon: assets
+                .community_icon
+                .as_deref()
+                .map(|value| community_icon_url(appid, value)),
+        }
+    }
+}
+
 fn search_url(term: &str) -> String {
     format!(
         "https://store.steampowered.com/api/storesearch/?term={}&l={LANGUAGE}&cc={COUNTRY}",
@@ -234,6 +356,42 @@ fn details_url(appid: u32) -> String {
     format!(
         "https://store.steampowered.com/api/appdetails?appids={appid}&l={LANGUAGE}&cc={COUNTRY}"
     )
+}
+
+/// `IStoreBrowseService/GetItems` recebe o pedido como JSON na query string.
+fn store_items_url(appid: u32) -> String {
+    let payload = format!(
+        r#"{{"ids":[{{"appid":{appid}}}],"context":{{"language":"{LANGUAGE}","country_code":"{COUNTRY}"}},"data_request":{{"include_assets":true}}}}"#
+    );
+    format!(
+        "https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json={}",
+        urlencoding::encode(&payload)
+    )
+}
+
+/// Monta a URL de uma arte a partir de `asset_url_format` + `${FILENAME}`.
+///
+/// O formato varia por jogo (`library_600x900.jpg` na raiz ou subpasta com hash), por isso nunca
+/// deduzimos o nome: só substituímos o marcador que a própria API devolve.
+fn store_url(appid: u32, format: Option<&str>, filename: &str) -> String {
+    let format = format
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("steam/apps/{appid}/${{FILENAME}}"));
+    format!(
+        "{STORE_ASSET_BASE}{}",
+        format.replace("${FILENAME}", filename)
+    )
+}
+
+/// `community_icon` vem como hash puro (sem extensão); a CDN só publica `.jpg`.
+fn community_icon_url(appid: u32, value: &str) -> String {
+    let file = if value.ends_with(".jpg") || value.ends_with(".png") {
+        value.to_owned()
+    } else {
+        format!("{value}.jpg")
+    };
+    format!("{COMMUNITY_ICON_BASE}/{appid}/{file}")
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -470,5 +628,132 @@ mod tests {
         let api = SteamApi::with_transport(Box::new(fake));
         let error = api.search("portal").unwrap_err().to_string();
         assert!(error.contains("resposta inválida"), "erro: {error}");
+    }
+
+    const STORE_BODY_HASHED: &str = r#"{"response":{"store_items":[{"appid":3768760,"assets":{
+        "asset_url_format":"steam/apps/3768760/${FILENAME}?t=1796125511",
+        "header":"be65391533f072e79699be70ef2d47b7b2ac57ee/header_alt_assets_5.jpg",
+        "library_capsule":"1159a696d257cbeb3f4479be3466cfba2ae938a0/library_600x900.jpg",
+        "library_hero":"136e92ac58ef98f53885421391c0f1c08c899cdf/library_hero.jpg",
+        "library_logo":null,
+        "community_icon":"feccaf73a3bde702d1978afff6ba6540bf5331fe"
+    }}]}}"#;
+
+    #[test]
+    fn assets_com_hash_montam_urls_e_ignoram_campo_nulo() {
+        let fake = FakeTransport::new(vec![json(200, STORE_BODY_HASHED)]);
+        let api = SteamApi::with_transport(Box::new(fake.clone()));
+
+        let assets = api.store_assets(3_768_760).unwrap();
+        assert_eq!(
+            assets.header.as_deref(),
+            Some(
+                "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/3768760/\
+                 be65391533f072e79699be70ef2d47b7b2ac57ee/header_alt_assets_5.jpg?t=1796125511"
+            )
+        );
+        assert_eq!(
+            assets.library_capsule.as_deref(),
+            Some(
+                "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/3768760/\
+                 1159a696d257cbeb3f4479be3466cfba2ae938a0/library_600x900.jpg?t=1796125511"
+            )
+        );
+        assert_eq!(
+            assets.library_hero.as_deref(),
+            Some(
+                "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/3768760/\
+                 136e92ac58ef98f53885421391c0f1c08c899cdf/library_hero.jpg?t=1796125511"
+            )
+        );
+        assert_eq!(assets.library_logo, None, "campo nulo não é erro");
+        assert_eq!(
+            assets.community_icon.as_deref(),
+            Some(
+                "https://cdn.akamai.steamstatic.com/steamcommunity/public/images/apps/3768760/\
+                 feccaf73a3bde702d1978afff6ba6540bf5331fe.jpg"
+            )
+        );
+
+        // O pedido carrega o appid e `include_assets`.
+        let url = &fake.urls()[0];
+        assert!(
+            url.contains("IStoreBrowseService/GetItems/v1"),
+            "url: {url}"
+        );
+        assert!(url.contains("include_assets"), "url: {url}");
+        assert!(url.contains("3768760"), "url: {url}");
+    }
+
+    #[test]
+    fn assets_sem_hash_usam_o_formato_da_api_e_cacheiam() {
+        let body = r#"{"response":{"store_items":[{"appid":620,"assets":{
+            "asset_url_format":"steam/apps/620/${FILENAME}?t=1790187113",
+            "header":"faffc0f560786e2f05104a8d2fac837c6969bf13/header.jpg",
+            "library_capsule":"library_600x900.jpg",
+            "library_hero":"a58588d857b8683f8065e55f97ab82ad8a945c51/library_hero.jpg",
+            "community_icon":"25a5a16b2423bf7487ac5340b5b0948cef48c5f8"
+        }}]}}"#;
+        let fake = FakeTransport::new(vec![json(200, body)]);
+        let api = SteamApi::with_transport(Box::new(fake.clone()));
+
+        let assets = api.store_assets(620).unwrap();
+        assert_eq!(
+            assets.library_capsule.as_deref(),
+            Some(
+                "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/620/\
+                 library_600x900.jpg?t=1790187113"
+            ),
+            "portrait sem hash continua no formato da API"
+        );
+        assert_eq!(assets.library_logo, None);
+
+        api.store_assets(620).unwrap();
+        assert_eq!(fake.calls(), 1, "segunda chamada usa o cache");
+    }
+
+    #[test]
+    fn assets_sem_formato_caem_no_caminho_padrao() {
+        let body = r#"{"response":{"store_items":[{"appid":440,"assets":{
+            "header":"hash/header.jpg"
+        }}]}}"#;
+        let fake = FakeTransport::new(vec![json(200, body)]);
+        let api = SteamApi::with_transport(Box::new(fake));
+
+        let assets = api.store_assets(440).unwrap();
+        assert_eq!(
+            assets.header.as_deref(),
+            Some(
+                "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/440/hash/header.jpg"
+            )
+        );
+        assert_eq!(assets.library_capsule, None);
+        assert_eq!(assets.community_icon, None);
+    }
+
+    #[test]
+    fn assets_de_resposta_vazia_ou_invalida_viram_erro() {
+        let fake = FakeTransport::new(vec![json(200, r#"{"response":{"store_items":[]}}"#)]);
+        let api = SteamApi::with_transport(Box::new(fake));
+        let error = api.store_assets(1).unwrap_err().to_string();
+        assert!(error.contains("não retornou dados"), "erro: {error}");
+
+        let fake = FakeTransport::new(vec![json(200, "não é json")]);
+        let api = SteamApi::with_transport(Box::new(fake));
+        let error = api.store_assets(1).unwrap_err().to_string();
+        assert!(error.contains("resposta inválida"), "erro: {error}");
+    }
+
+    #[test]
+    fn community_icon_aceita_hash_puro_e_arquivo_com_extensao() {
+        assert_eq!(
+            community_icon_url(620, "abc123"),
+            "https://cdn.akamai.steamstatic.com/steamcommunity/public/images/apps/620/abc123.jpg"
+        );
+        assert_eq!(
+            community_icon_url(620, "abc123.jpg"),
+            "https://cdn.akamai.steamstatic.com/steamcommunity/public/images/apps/620/abc123.jpg",
+            "não duplica a extensão"
+        );
     }
 }

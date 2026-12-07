@@ -4,14 +4,15 @@ Sistema destinado a adicionar jogos não steam e adicionando capas e banners de 
 ## Objetivo
 Facilitar adição de jogos não steam no cliente local do usuário, buscando automáticamente pelos dados do jogo (cover, banner, screenshots... tudo que der pra por no steam) por meio do game ID da steam ou pelo nome do jogo.
 
-O foco é a **entrada na biblioteca do launcher Steam** (capa larga, portrait, hero e logo). Atalho na
-Área de Trabalho é um extra opcional, não o produto. Ícone fica fora do v1 enquanto não houver
-caminho de arquivo confirmado em `config/grid/`.
+O foco é a **entrada na biblioteca do launcher Steam** (capa larga, capa/portrait, hero e logo). O
+ícone do atalho vai no campo `icon` do `shortcuts.vdf` (não há slot `_icon` em `config/grid/`), com
+fallback para o ícone do executável. Atalho na Área de Trabalho é um extra opcional, não o produto.
 
 ## Stack (decidida)
 App desktop **Tauri v2** com core em **Rust** e UI em **Svelte 5 + Vite + TypeScript**. Justificativa em `SPECS/00-stack.md`.
 
-- Dados e artes: Steam Store API (`storesearch`, `appdetails`) + CDN `shared.akamai.steamstatic.com`.
+- Dados e artes: Steam Store API (`storesearch`, `appdetails`), `IStoreBrowseService/GetItems` e CDN
+  `shared.akamai.steamstatic.com`.
 - Sem backend, sem proxy, sem chave de API, sem SteamGridDB/IGDB.
 - Alvos: Linux nativo, Flatpak/Steam Deck e Windows. **macOS fora do escopo.**
 - Distribuição: open source, releases no GitHub (AppImage/deb/tar.gz e depois NSIS/MSI).
@@ -42,14 +43,24 @@ App desktop **Tauri v2** com core em **Rust** e UI em **Svelte 5 + Vite + TypeSc
 - Nomes em `config/grid/` **confirmados** com arte custom: `<appid>.jpg`, `<appid>p.jpg`,
   `<appid>_hero.jpg` e `<appid>_logo.<ext>`; a extensão segue o arquivo enviado e o Steam não
   converte nem reescala. O fixture usou a mesma imagem 1332×850 nos quatro slots, então ele prova
-  os nomes, não a proporção de cada slot.
+  os nomes, não a proporção de cada slot. O JS do cliente (`steamui/library.js`) só conhece esses
+  quatro sufixos: **não existe** `<appid>_icon.<ext>`.
+- Ícone: vive no campo `icon` do atalho, como caminho livre. A API expõe `community_icon` (32×32
+  JPEG em `cdn.akamai.steamstatic.com/steamcommunity/public/images/apps/<appid>/<hash>.jpg`); o
+  OffShelf grava `<appid>_icon.jpg` e aponta o campo para ele, caindo no caminho do executável se
+  não houver ícone da Steam. `[VALIDAR]` se o cliente renderiza o JPEG 32×32 nesse campo.
 - `config/loginusers.vdf` traz `AutoLogin` e `timestamp` por conta.
 - CORS: `store.steampowered.com`, `steamcommunity.com/actions/SearchApps` e SteamGridDB **não** liberam
   `Access-Control-Allow-Origin`; a CDN de imagens da Steam libera `*`. Por isso todo HTTP é feito no Rust.
-- Artes existentes na CDN (testado): `header.jpg`, `library_600x900.jpg`, `library_600x900_2x.jpg`,
-  `library_hero.jpg`, `logo.png`, `capsule_616x353.jpg`. `library_hero_2x.jpg` **não** existe.
+- Artes na CDN: parte dos jogos migrou da raiz para **subpastas com hash**. Ex.: 007 First Light
+  (`store_appid 3768760`) tem `header.jpg`, `library_600x900.jpg` e `logo.png` na raiz em 404; os
+  caminhos reais vêm de `IStoreBrowseService/GetItems` (`library_capsule`, `header`,
+  `library_hero`). `library_logo` veio ausente ou `null` nos 8 jogos testados, e para o 007 não há
+  logo em nenhum caminho alternativo testado (raiz, hosts antigos, `store.steamstatic.com`). O
+  fallback continua sendo os nomes fixos `header.jpg`, `library_600x900.jpg`, `library_hero.jpg` e
+  `logo.png` (que seguem válidos para jogos antigos). `library_hero_2x.jpg` **não** existe.
   Dimensões medidas: header 460×215; portrait base 300×450 (`_2x` 600×900); hero 1920×620; logo é
-  PNG RGBA com dimensões variáveis.
+  PNG RGBA com dimensões variáveis; `community_icon` é JPEG 32×32.
 - Toolchain presente: `cargo 1.99.1`, `node v22.23.1`, `webkit2gtk-4.1` 2.54.3.
 - Escrita real validada em 2026-12-07: atalho gravado com o Steam fechado aparece na biblioteca e
   mantém o appid após abrir/fechar o cliente. Testes com `.sh` e `StartDir` preenchido persistiram;
@@ -77,12 +88,13 @@ SPECS/                  # 00-stack, 01-escopo, 02-tecnico, 03-plano
 ## Estado atual
 Etapas 0 a 3 **concluídas e commitadas** (`257e88a` código + `d43ff2e` docs; Etapa 3 validada
 visualmente no cliente). A Etapa 4 (UI Tauri + Svelte) está **implementada e validada
-automaticamente**: `npm run check` (0 erros/0 avisos), `npm run build`, `cargo test` (74 testes),
-`cargo clippy` e `cargo build` do crate Tauri, além de boot do app em modo dev sem panic. Falta a
-validação manual do fluxo completo e o commit do autor.
+automaticamente**, já com a correção de artes por `IStoreBrowseService` e o ícone no campo `icon`:
+`npm run check` (0 erros/0 avisos), `npm run build`, `cargo test` (83 testes), `cargo clippy` e
+`cargo build` do crate Tauri, além de boot do app em modo dev sem panic. Falta a validação manual
+do fluxo completo (incluindo capa portrait e ícone) e o commit do autor.
 Existe:
 
-- workspace Rust com `crates/offshelf-core` + `crates/offshelf-cli` (`cargo test` com 74 testes,
+- workspace Rust com `crates/offshelf-core` + `crates/offshelf-cli` (`cargo test` com 83 testes,
   `cargo clippy --all-targets -- -D warnings` e `cargo fmt --check` verdes);
 - detecção do Steam (nativo/Flatpak) e usuário ativo, com conversão SteamID64 → SteamID32;
 - parsers de VDF texto e binário **e** serializador binário com round-trip byte a byte comprovado
@@ -93,19 +105,25 @@ Existe:
   `StartDir` padrão na criação e detecção de Steam aberto apenas para aviso;
 - `http`: transporte `ureq` + rustls com timeout (20s/10s), User-Agent, corpo limitado a 32 MiB e
   status HTTP como resposta (404/429 não viram exceção);
-- `steam_api`: `storesearch` + `appdetails`, cache de sessão, retry de 429 (até 3 tentativas,
-  `Retry-After` ou backoff 1s/2s limitado a 8s);
-- `assets`: quatro artes por appid, validação de formato/decodificação, `.tmp` + `rename`,
-  preservação de arte existente sem `--overwrite-assets` e resultado independente por arte;
-- CLI `dump`, `add-shortcut` (com `--steam-appid`, `--with-assets` e `--overwrite-assets`) e
-  resolução de nome por `storesearch` sem adivinhar em caso de ambiguidade;
+- `steam_api`: `storesearch` + `appdetails` + `store_assets` (`IStoreBrowseService/GetItems` com
+  `include_assets`), cache de sessão, retry de 429 (até 3 tentativas, `Retry-After` ou backoff
+  1s/2s limitado a 8s), URL montada por `asset_url_format` + `${FILENAME}` e `community_icon`;
+- `assets`: quatro artes de grid + ícone, URLs resolvidas com fallback por campo, validação de
+  formato/decodificação, `.tmp` + `rename`, preservação de arte existente sem `--overwrite-assets`
+  e resultado independente por arte;
+- CLI `dump`, `add-shortcut` (com `--steam-appid`, `--with-assets` e `--overwrite-assets`; artes
+  resolvidas por `IStoreBrowseService` com fallback) e resolução de nome por `storesearch` sem
+  adivinhar em caso de ambiguidade;
 - `src-tauri`: commands `detect_steam`, `search_games`, `game_details`, `preview_assets` e
   `add_shortcut`, com I/O e rede em `spawn_blocking`, `SteamApi` em `Arc` no estado Tauri e erros
-  do core virando mensagem em português (`String`); preview em `app_cache_dir()/preview/<appid>`
-  servido pelo protocolo `asset` (`protocol-asset` + escopo `$APPCACHE/**`);
-- `src/`: UI Svelte 5 com busca por nome/AppID, preview das quatro artes com checkboxes, formulário
-  de atalho, fluxo "sem artes", confirmação inline antes de sobrescrever arte e tela de resultado;
-  o frontend só chama os comandos Tauri (`src/lib/api.ts`), sem disco/rede/ambiente;
+  do core virando mensagem em português (`String`); `add_shortcut` resolve o appid antes de gravar
+  (preserva o de uma entrada existente), baixa o ícone antes de `add_or_update` e aplica as quatro
+  artes depois; preview em `app_cache_dir()/preview/<appid>` servido pelo protocolo `asset`
+  (`protocol-asset` + escopo `$APPCACHE/**`);
+- `src/`: UI Svelte 5 com busca por nome/AppID, preview das quatro artes + ícone com checkboxes,
+  formulário de atalho, fluxo "sem artes", confirmação inline antes de sobrescrever arte e tela de
+  resultado com a origem do ícone; o frontend só chama os comandos Tauri (`src/lib/api.ts`), sem
+  disco/rede/ambiente;
 - fixtures reais anonimizadas em `crates/offshelf-core/tests/fixtures/`.
 
 Todas as hipóteses da Etapa 0 foram resolvidas: appid é **gerado** pelo OffShelf
@@ -114,7 +132,10 @@ Todas as hipóteses da Etapa 0 foram resolvidas: appid é **gerado** pelo OffShe
 `_logo.jpg` porque o placeholder era JPEG).
 
 A CDN entrega a versão base do portrait em 300×450 (o `_2x` é 600×900) e o hero em 1920×620; o
-OffShelf grava a base sem reescalar, como decidido na spec.
+OffShelf grava a base sem reescalar, como decidido na spec. A validação manual do 007 (`store_appid
+3768760`) mostrou que os nomes fixos falham para jogos novos; por isso a Etapa 4 passou a resolver
+as URLs por `IStoreBrowseService/GetItems`, mantendo os nomes fixos como fallback. O mesmo teste
+mostrou que o ícone não tem slot no `grid/` e precisa do campo `icon`.
 
 A conferência visual da Etapa 3 foi feita em 2026-12-07: o atalho de teste "Team Fortress 2"
 (`appid` u32 `3393452850`) apareceu no cliente real com o banner correto. Os artefatos de teste
@@ -122,7 +143,8 @@ A conferência visual da Etapa 3 foi feita em 2026-12-07: o atalho de teste "Tea
 removidos da instalação real.
 
 Próxima etapa: Etapa 5 — atalho no desktop (opcional), depois release Linux e Windows. A Etapa 4
-só fecha após a validação manual do fluxo completo pela UI e o commit do autor.
+só fecha após a validação manual do fluxo completo pela UI (re-adicionar o 007 e conferir capa
+portrait, capa larga, hero e ícone após reiniciar o Steam) e o commit do autor.
 
 ## Specs
 - `SPECS/00-stack.md` — decisão de stack e justificativas

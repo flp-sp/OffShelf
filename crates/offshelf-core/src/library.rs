@@ -211,6 +211,25 @@ fn default_start_dir(exe_raw: &str) -> String {
     }
 }
 
+/// Procura, sem escrever nada, o atalho cujo `Exe` corresponde ao caminho informado.
+///
+/// Serve para preservar um `icon` custom antes de atualizar a entrada: `add_or_update` só troca o
+/// ícone quando o pedido traz um não vazio, então quem chama precisa saber o que já estava lá.
+pub fn find_by_exe(
+    install: &SteamInstall,
+    user: &SteamUser,
+    exe: &str,
+) -> Result<Option<Shortcut>> {
+    let path = install.shortcuts_path(user);
+    let Some(bytes) = read_optional(&path)? else {
+        return Ok(None);
+    };
+    let key = exe_key(exe);
+    Ok(shortcut::parse_shortcuts(&bytes)?
+        .into_iter()
+        .find(|entry| exe_key(&entry.exe) == key))
+}
+
 /// Chave de deduplicação: caminho absoluto, sem aspas, symlinks resolvidos quando o arquivo
 /// existe, separadores normalizados e caixa baixa no Windows.
 pub fn exe_key(exe_raw: &str) -> String {
@@ -529,6 +548,35 @@ mod tests {
         assert_eq!(outcome.shortcut.icon, "/home/user/icone.png");
         assert_eq!(outcome.shortcut.start_dir, "/jogos/");
         assert_eq!(outcome.shortcut.app_name, "Outro nome");
+    }
+
+    #[test]
+    fn find_by_exe_encontra_sem_escrever_e_tolera_aspas() {
+        let (_temp, install, user) = setup();
+        assert!(
+            find_by_exe(&install, &user, "/jogos/jogo.exe")
+                .unwrap()
+                .is_none()
+        );
+
+        let path = install.shortcuts_path(&user);
+        let mut existing = shortcut("Jogo", "/jogos/jogo.exe");
+        existing.appid = -123;
+        existing.icon = "/home/user/custom.png".into();
+        fs::write(&path, vdf::binary::to_bytes(&tree_from(&[existing]))).unwrap();
+        let before = fs::read(&path).unwrap();
+
+        let found = find_by_exe(&install, &user, "\"/jogos/jogo.exe\"")
+            .unwrap()
+            .expect("entrada encontrada");
+        assert_eq!(found.appid, -123);
+        assert_eq!(found.icon, "/home/user/custom.png");
+        assert!(
+            find_by_exe(&install, &user, "/jogos/outro.exe")
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(fs::read(&path).unwrap(), before, "consulta não escreve");
     }
 
     #[test]

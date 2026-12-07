@@ -4,6 +4,14 @@
 //! loja): `<appid>.jpg`, `<appid>p.jpg`, `<appid>_hero.jpg` e `<appid>_logo.png`. A origem é a
 //! CDN da Steam, indexada pelo **appid da loja**. Os dois números podem ser diferentes.
 //!
+//! Muitos jogos migraram parte das artes para subpastas com hash; por isso a URL vem resolvida de
+//! [`SteamApi::store_assets`](crate::steam_api::SteamApi::store_assets). Quando a resolução falha
+//! ou não traz um campo, cai no nome fixo da CDN (fallback).
+//!
+//! O ícone não tem slot no `grid/` (o cliente só conhece `""`, `p`, `_hero` e `_logo`). Ele é
+//! gravado aqui como `<appid>_icon.jpg` apenas para servir de arquivo local ao campo `icon` do
+//! atalho, decidido pela camada Tauri.
+//!
 //! Nada aqui recorta, reescala ou converte: o arquivo é gravado como veio da CDN (D8). Cada arte
 //! tem o próprio resultado; 404, falha de rede ou conteúdo inválido não abortam as outras nem a
 //! criação do atalho.
@@ -13,7 +21,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::{Error, Result, http::Transport};
+use crate::{Error, Result, http::Transport, steam_api::StoreAssets};
 
 const CDN_BASE: &str = "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps";
 
@@ -27,27 +35,32 @@ pub enum AssetKind {
     Hero,
     /// Logo com transparência (`<appid>_logo.png`).
     Logo,
+    /// Ícone 32×32 (`<appid>_icon.jpg`), usado só no campo `icon` do atalho.
+    Icon,
 }
 
 impl AssetKind {
+    /// As quatro artes que o cliente Steam lê de `config/grid/`.
     pub const ALL: [Self; 4] = [Self::Header, Self::Portrait, Self::Hero, Self::Logo];
 
     pub fn label(self) -> &'static str {
         match self {
             AssetKind::Header => "capa larga",
-            AssetKind::Portrait => "portrait",
+            AssetKind::Portrait => "capa",
             AssetKind::Hero => "hero",
             AssetKind::Logo => "logo",
+            AssetKind::Icon => "ícone",
         }
     }
 
-    /// Nome do arquivo na CDN.
-    pub fn cdn_file(self) -> &'static str {
+    /// Nome do arquivo no caminho fixo da CDN (fallback). O ícone não tem nome fixo.
+    pub fn cdn_file(self) -> Option<&'static str> {
         match self {
-            AssetKind::Header => "header.jpg",
-            AssetKind::Portrait => "library_600x900.jpg",
-            AssetKind::Hero => "library_hero.jpg",
-            AssetKind::Logo => "logo.png",
+            AssetKind::Header => Some("header.jpg"),
+            AssetKind::Portrait => Some("library_600x900.jpg"),
+            AssetKind::Hero => Some("library_hero.jpg"),
+            AssetKind::Logo => Some("logo.png"),
+            AssetKind::Icon => None,
         }
     }
 
@@ -58,10 +71,11 @@ impl AssetKind {
             AssetKind::Portrait => "p",
             AssetKind::Hero => "_hero",
             AssetKind::Logo => "_logo",
+            AssetKind::Icon => "_icon",
         }
     }
 
-    /// Extensão local, igual à do arquivo de origem. O logo usa PNG por causa do canal alfa.
+    /// Extensão local, igual à do arquivo de origem. Logo usa PNG (canal alfa); o resto, JPEG.
     pub fn extension(self) -> &'static str {
         match self {
             AssetKind::Logo => "png",
@@ -73,8 +87,21 @@ impl AssetKind {
         format!("{target_appid}{}.{}", self.suffix(), self.extension())
     }
 
-    pub fn cdn_url(self, store_appid: u32) -> String {
-        format!("{CDN_BASE}/{store_appid}/{}", self.cdn_file())
+    /// URL fixa na raiz da CDN, usada quando a API não resolve o caminho real.
+    pub fn fallback_url(self, store_appid: u32) -> Option<String> {
+        self.cdn_file()
+            .map(|file| format!("{CDN_BASE}/{store_appid}/{file}"))
+    }
+
+    /// URL resolvida pela API para este tipo, quando disponível.
+    fn resolved_url(self, assets: &StoreAssets) -> Option<&str> {
+        match self {
+            AssetKind::Header => assets.header.as_deref(),
+            AssetKind::Portrait => assets.library_capsule.as_deref(),
+            AssetKind::Hero => assets.library_hero.as_deref(),
+            AssetKind::Logo => assets.library_logo.as_deref(),
+            AssetKind::Icon => assets.community_icon.as_deref(),
+        }
     }
 
     fn image_format(self) -> image::ImageFormat {
@@ -100,16 +127,57 @@ impl AssetPlan {
     }
 }
 
-/// Plano das quatro artes: `store_appid` busca na CDN, `target_appid` nomeia o arquivo local.
+/// Plano das quatro artes usando **só** os nomes fixos da CDN.
+///
+/// É o fallback quando a API de assets está indisponível. `AssetKind::ALL` contém apenas os tipos
+/// com URL fixa, então o `unwrap_or_default` nunca gera plano com URL vazia.
 pub fn plans(store_appid: u32, target_appid: u32) -> Vec<AssetPlan> {
     AssetKind::ALL
         .into_iter()
         .map(|kind| AssetPlan {
             kind,
-            url: kind.cdn_url(store_appid),
+            url: kind.fallback_url(store_appid).unwrap_or_default(),
             file_name: kind.file_name(target_appid),
         })
         .collect()
+}
+
+/// Plano das quatro artes com as URLs resolvidas pela API, caindo no nome fixo por campo.
+///
+/// `resolved == None` equivale a [`plans`]: API fora do ar (ou sem assets para o jogo) não pode
+/// impedir o atalho.
+pub fn plans_from_urls(
+    store_appid: u32,
+    target_appid: u32,
+    resolved: Option<&StoreAssets>,
+) -> Vec<AssetPlan> {
+    AssetKind::ALL
+        .into_iter()
+        .map(|kind| {
+            let url = resolved
+                .and_then(|assets| kind.resolved_url(assets))
+                .map(str::to_owned)
+                .or_else(|| kind.fallback_url(store_appid))
+                .unwrap_or_default();
+            AssetPlan {
+                kind,
+                url,
+                file_name: kind.file_name(target_appid),
+            }
+        })
+        .collect()
+}
+
+/// Plano do ícone, quando a API expõe `community_icon`.
+///
+/// Sem `community_icon` não existe URL fixa para ícone: o chamador usa o ícone do executável.
+pub fn icon_plan(target_appid: u32, resolved: Option<&StoreAssets>) -> Option<AssetPlan> {
+    let url = resolved?.community_icon.clone()?;
+    Some(AssetPlan {
+        kind: AssetKind::Icon,
+        url,
+        file_name: AssetKind::Icon.file_name(target_appid),
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -379,6 +447,55 @@ mod tests {
 
     fn planned() -> Vec<AssetPlan> {
         plans(STORE_APPID, TARGET_APPID)
+    }
+
+    fn resolved_assets() -> StoreAssets {
+        StoreAssets {
+            header: Some("https://cdn/header-hash.jpg".into()),
+            library_capsule: Some("https://cdn/capsule-hash.jpg".into()),
+            library_hero: None,
+            library_logo: Some("https://cdn/logo-hash.png".into()),
+            community_icon: Some("https://cdn/icon-hash.jpg".into()),
+        }
+    }
+
+    #[test]
+    fn urls_resolvidas_substituem_o_nome_fixo_por_campo() {
+        let list = plans_from_urls(STORE_APPID, TARGET_APPID, Some(&resolved_assets()));
+        assert_eq!(list.len(), 4);
+        assert_eq!(list[0].url, "https://cdn/header-hash.jpg");
+        assert_eq!(list[1].url, "https://cdn/capsule-hash.jpg");
+        // Hero sem URL na API cai no nome fixo da CDN.
+        assert_eq!(
+            list[2].url,
+            "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/440/library_hero.jpg"
+        );
+        assert_eq!(list[3].url, "https://cdn/logo-hash.png");
+        assert_eq!(list[3].file_name, "3937701392_logo.png");
+    }
+
+    #[test]
+    fn sem_api_todos_os_planos_usam_o_nome_fixo() {
+        assert_eq!(plans_from_urls(STORE_APPID, TARGET_APPID, None), planned());
+        assert_eq!(
+            plans_from_urls(STORE_APPID, TARGET_APPID, Some(&StoreAssets::default())),
+            planned()
+        );
+    }
+
+    #[test]
+    fn icone_so_existe_quando_a_api_traz_community_icon() {
+        let plan = icon_plan(TARGET_APPID, Some(&resolved_assets())).unwrap();
+        assert_eq!(plan.kind, AssetKind::Icon);
+        assert_eq!(plan.url, "https://cdn/icon-hash.jpg");
+        assert_eq!(plan.file_name, "3937701392_icon.jpg");
+
+        assert!(icon_plan(TARGET_APPID, None).is_none());
+        assert!(icon_plan(TARGET_APPID, Some(&StoreAssets::default())).is_none());
+        assert!(
+            AssetKind::ALL.iter().all(|kind| *kind != AssetKind::Icon),
+            "ícone não é uma das quatro artes de grid"
+        );
     }
 
     #[test]

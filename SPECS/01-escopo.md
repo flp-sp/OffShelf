@@ -3,7 +3,7 @@
 ## Problema
 
 Adicionar um jogo não-Steam ao Steam hoje é manual: criar o atalho no cliente, depois buscar capa,
-hero e logo em sites de terceiros e salvar cada arquivo com o nome correto em `config/grid/`.
+hero, logo e ícone em sites de terceiros e salvar cada arquivo com o nome correto em `config/grid/`.
 É lento, repetitivo e fácil de errar (o nome do arquivo depende de um appid calculado).
 
 ## Objetivo
@@ -19,7 +19,8 @@ na **biblioteca do launcher** com as artes oficiais da CDN da Steam, no menor n�
 2. Identificar jogo por **AppID** digitado diretamente.
 3. Mostrar **preview** das artes antes de gravar e permitir escolher quais aplicar.
 4. Gravar a entrada no `shortcuts.vdf` → o jogo aparece na biblioteca.
-5. Baixar e gravar as artes em `config/grid/`.
+5. Baixar e gravar as artes em `config/grid/` e o ícone no campo `icon` do atalho (com fallback
+   para o ícone do executável).
 6. Criar atalho no desktop do SO **opcionalmente** (checkbox, desmarcado por padrão).
 7. Permitir atalho para jogo **sem correspondência na Steam** (sem artes).
 
@@ -31,7 +32,7 @@ na **biblioteca do launcher** com as artes oficiais da CDN da Steam, no menor n�
 | Steam em execução | Grava normalmente e informa que é preciso **reiniciar o Steam** para ver o jogo |
 | Atalho com o mesmo executável já existente | Atualiza a entrada existente em vez de duplicar |
 | Falha no meio da gravação | `shortcuts.vdf` original preservado (backup + escrita atômica) |
-| Artes indisponíveis na CDN | Grava o atalho sem aquela arte, sem falhar a operação |
+| Artes ou ícone indisponíveis na CDN | Grava o atalho sem aquela arte/ícone, sem falhar a operação |
 | Jogo fora do catálogo Steam | Cria o atalho sem artes |
 
 ### Fluxo principal (UI)
@@ -43,7 +44,7 @@ na **biblioteca do launcher** com as artes oficiais da CDN da Steam, no menor n�
 [ Lista de resultados com miniatura ]  →  seleciona um
         │
         ▼
-[ Preview: capa larga | portrait | hero | logo ]  →  checkboxes de arte
+[ Preview: capa larga | capa | hero | logo | ícone ]  →  checkboxes de arte
         │
         ▼
 [ Nome exibido | Executável | Opções de lançamento ]  →  [ Adicionar à biblioteca ]
@@ -68,6 +69,7 @@ na **biblioteca do launcher** com as artes oficiais da CDN da Steam, no menor n�
 O v1 está pronto quando, em um Linux com Steam instalado, for possível:
 
 1. buscar um jogo por nome e adicioná-lo à biblioteca com as 4 artes em menos de 1 minuto;
-2. ver o jogo na biblioteca do Steam com capa, hero e logo corretos após reiniciar o cliente;
+2. ver o jogo na biblioteca do Steam com capa larga, capa, hero e logo corretos após reiniciar o
+   cliente, além do ícone quando o cliente o renderizar;
 3. repetir a operação para o mesmo executável sem gerar entrada duplicada;
 4. derrubar o processo durante a gravação e continuar com o `shortcuts.vdf` íntegro.

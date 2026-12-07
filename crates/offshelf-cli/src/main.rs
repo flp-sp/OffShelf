@@ -245,7 +245,9 @@ fn download_assets(
         }
     }
 
-    let plans = assets::plans(store_appid, target_appid);
+    // Resolve os caminhos reais; se a API falhar, cada arte cai no nome fixo da CDN.
+    let resolved = api.store_assets(store_appid).ok();
+    let plans = assets::plans_from_urls(store_appid, target_appid, resolved.as_ref());
     let transport = UreqTransport::new();
     let outcomes = assets::apply(grid_dir, &plans, &transport, overwrite);
     print_asset_outcomes(&outcomes);

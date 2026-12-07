@@ -177,11 +177,24 @@ podem ser removidos da instalação real depois da conferência.
 - Fluxo alternativo "não achei meu jogo": apenas nome + executável → atalho sem arte.
 - Resultado: artes gravadas, avisos, e "reinicie o Steam" quando ele estava aberto.
 - Confirmação antes de sobrescrever arte existente.
+- Artes resolvidas por `IStoreBrowseService/GetItems` (com fallback para os nomes fixos da CDN),
+  incluindo capa portrait e capa larga de jogos com caminho em subpasta com hash.
+- Ícone no campo `icon` do atalho via `community_icon` (32×32) e fallback para o executável;
+  `[VALIDAR]` a renderização do JPEG no cliente real.
 
 **Critério de aceite**
 - Adicionar um jogo do zero pela UI em menos de 1 minuto, sem terminal.
 - Erros do core aparecem como mensagem acionável, nunca como stack trace.
 - `npm run check` e `cargo test` verdes.
+
+**Validação manual pendente (D9/D10)**
+- Re-adicionar o 007 First Light pela UI e, após reiniciar o Steam, conferir no cliente a capa
+  larga (460×215), a capa portrait (300×450) e o hero (1920×620).
+- O logo do 007 é **indisponível** em todas as origens testadas; o resultado deve mostrar
+  "indisponível" para o logo e ainda assim concluir o atalho.
+- Conferir se o campo `icon` renderiza o `<appid>_icon.jpg` (JPEG 32×32). Se não renderizar,
+  decidir entre converter para PNG ou fixar o ícone do executável; nos dois casos a falha de
+  ícone não pode abortar o atalho.
 
 **Commit sugerido:** `feat(ui): fluxo de busca, preview e adição à biblioteca`
 
@@ -252,7 +265,9 @@ podem ser removidos da instalação real depois da conferência.
 - [x] Etapa 2 — escrita
 - [x] Etapa 3 — artes
 - [ ] Etapa 4 — UI *(implementada e validada automaticamente: `npm run check`, `cargo test`,
-  `cargo build` e boot do app; falta a validação manual do fluxo completo e o commit do autor)*
+  `cargo build` e boot do app; inclui a correção de artes por `IStoreBrowseService` e o ícone no
+  campo `icon`; falta validar no cliente real a capa portrait, a capa larga e a renderização do
+  ícone, além do commit do autor)*
 - [ ] Etapa 5 — atalho no desktop
 - [ ] Etapa 6 — release Linux
 - [ ] Etapa 7 — Windows
